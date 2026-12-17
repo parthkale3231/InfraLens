@@ -7,8 +7,6 @@ app.listen(PORT, () => {
   console.log("--------------------------------");
   console.log("InfraLens Backend Started");
   console.log(`Server: http://localhost:${PORT}`);
-  console.log(
-    `Health: http://localhost:${PORT}/api/v1/health`,
-  );
+  console.log(`Health: http://localhost:${PORT}/api/v1/health`);
   console.log("--------------------------------");
 });

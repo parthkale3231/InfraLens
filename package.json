@@ -10,22 +10,26 @@
     "shared"
   ],
   "scripts": {
-  "predev": "npm run build -w shared",
-  "dev": "concurrently -k -n CLIENT,SERVER,SHARED -c cyan,green,yellow \"npm run dev -w client\" \"npm run dev -w server\" \"npm run dev -w shared\"",
-  "dev:client": "npm run dev -w client",
-  "dev:server": "npm run dev -w server",
-  "build": "npm run build -w shared && npm run build -w server && npm run build -w client",
-  "typecheck": "npm run typecheck -w shared && npm run typecheck -w server && npm run typecheck -w client",
-  "lint": "npm run lint --workspaces --if-present",
-  "format": "prettier --write .",
-  "format:check": "prettier --check ."
-},
+    "predev": "npm run build -w shared",
+    "dev": "concurrently -k -n CLIENT,SERVER,SHARED -c cyan,green,yellow \"npm run dev -w client\" \"npm run dev -w server\" \"npm run dev -w shared\"",
+    "dev:client": "npm run dev -w client",
+    "dev:server": "npm run dev -w server",
+    "build": "npm run build -w shared && npm run build -w server && npm run build -w client",
+    "typecheck": "npm run typecheck -w shared && npm run typecheck -w server && npm run typecheck -w client",
+    "lint": "npm run lint --workspaces --if-present",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
   "engines": {
     "node": ">=22.14.0",
     "npm": ">=10.0.0"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "concurrently": "^10.1.0",
-    "prettier": "^3.10.3"
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.3",
+    "typescript-eslint": "^8.76.0"
   }
 }
