@@ -1,4 +1,5 @@
 import { pingDatabase } from "../config/database.js";
+import { isApplicationShuttingDown } from "./lifecycle.service.js";
 
 export type DependencyStatus = "UP" | "DOWN";
 
@@ -15,20 +16,27 @@ export interface ReadinessEvaluationOptions {
   timeoutMs?: number;
 }
 
+function checkShuttingDown(option?: boolean | (() => boolean)): boolean {
+  if (typeof option === "function") {
+    return option();
+  }
+
+  if (typeof option === "boolean") {
+    return option;
+  }
+
+  return isApplicationShuttingDown();
+}
+
 /**
  * Evaluates application readiness for serving database-dependent traffic.
- * Supports a future shutdown-state check while delegating MongoDB verification
- * to the bounded ping probe.
+ * Checks shutdown state both before and after the bounded MongoDB ping so
+ * in-flight probes completing during shutdown never report READY.
  */
 export async function evaluateReadiness(
   options: ReadinessEvaluationOptions = {},
 ): Promise<ReadinessCheckResult> {
-  const shuttingDown =
-    typeof options.isShuttingDown === "function"
-      ? options.isShuttingDown()
-      : (options.isShuttingDown ?? false);
-
-  if (shuttingDown) {
+  if (checkShuttingDown(options.isShuttingDown)) {
     return {
       ready: false,
       status: "NOT_READY",
@@ -40,11 +48,21 @@ export async function evaluateReadiness(
 
   const databaseUp = await pingDatabase(options.timeoutMs);
 
+  if (checkShuttingDown(options.isShuttingDown) || !databaseUp) {
+    return {
+      ready: false,
+      status: "NOT_READY",
+      checks: {
+        database: "DOWN",
+      },
+    };
+  }
+
   return {
-    ready: databaseUp,
-    status: databaseUp ? "READY" : "NOT_READY",
+    ready: true,
+    status: "READY",
     checks: {
-      database: databaseUp ? "UP" : "DOWN",
+      database: "UP",
     },
   };
 }

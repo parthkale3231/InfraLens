@@ -1,36 +1,95 @@
 import mongoose from "mongoose";
 import dns from "node:dns";
+import { isApplicationShuttingDown } from "../services/lifecycle.service.js";
 import { env } from "./env.js";
 import { logger } from "./logger.js";
 
-mongoose.connection.on("connected", () => {
-  logger.info(
-    {
-      database: mongoose.connection.name,
-      status: mongoose.connection.readyState,
-    },
-    "MongoDB connected successfully",
-  );
-});
+export interface ConnectDatabaseOptions {
+  uri?: string;
+  dbName?: string;
+}
 
-mongoose.connection.on("disconnected", () => {
-  logger.warn("MongoDB disconnected");
-});
+export const DEFAULT_DATABASE_PING_TIMEOUT_MS = 2000;
 
-mongoose.connection.on("error", (error: Error) => {
-  const dbError = error as NodeJS.ErrnoException;
+let listenersRegistered = false;
+let intentionalDisconnect = false;
+let inFlightConnect: Promise<void> | null = null;
+let inFlightDisconnect: Promise<void> | null = null;
+let inFlightPing: Promise<boolean> | null = null;
+let activeDriverPing: Promise<boolean> | null = null;
 
-  logger.error(
-    {
-      errorName: dbError.name,
-      errorCode: dbError.code,
-      syscall: dbError.syscall,
-    },
-    "MongoDB connection error",
-  );
-});
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
 
-export async function connectDatabase(): Promise<void> {
+function registerDatabaseEventListeners(): void {
+  if (listenersRegistered) {
+    return;
+  }
+
+  mongoose.connection.on("connected", () => {
+    logger.info(
+      {
+        database: mongoose.connection.name,
+        status: mongoose.connection.readyState,
+      },
+      "MongoDB connected successfully",
+    );
+  });
+
+  mongoose.connection.on("disconnected", () => {
+    if (intentionalDisconnect) {
+      logger.info("MongoDB disconnected intentionally");
+      return;
+    }
+
+    logger.warn("MongoDB disconnected unexpectedly");
+  });
+
+  mongoose.connection.on("error", (error: Error) => {
+    const dbError = error as NodeJS.ErrnoException;
+
+    logger.error(
+      {
+        errorName: dbError.name,
+        errorCode: dbError.code,
+        syscall: dbError.syscall,
+      },
+      "MongoDB connection error",
+    );
+  });
+
+  listenersRegistered = true;
+}
+
+registerDatabaseEventListeners();
+
+export function isDatabaseConnected(): boolean {
+  return mongoose.connection.readyState === 1;
+}
+
+export async function connectDatabase(
+  options: ConnectDatabaseOptions = {},
+): Promise<void> {
+  registerDatabaseEventListeners();
+
+  if (isApplicationShuttingDown()) {
+    throw new Error("Cannot connect to MongoDB during application shutdown");
+  }
+
+  if (isDatabaseConnected()) {
+    return;
+  }
+
+  if (inFlightConnect) {
+    return inFlightConnect;
+  }
+
+  const targetUri = options.uri ?? env.MONGODB_URI;
+  const targetDbName = options.dbName ?? env.MONGODB_DB_NAME;
+
+  intentionalDisconnect = false;
+
   if (env.DNS_SERVERS?.trim()) {
     const servers = env.DNS_SERVERS.split(",")
       .map((server) => server.trim())
@@ -41,28 +100,41 @@ export async function connectDatabase(): Promise<void> {
     logger.info("Custom DNS configuration enabled");
   }
 
-  await mongoose.connect(env.MONGODB_URI, {
-    dbName: env.MONGODB_DB_NAME,
-    maxPoolSize: 10,
-  });
+  inFlightConnect = mongoose
+    .connect(targetUri, {
+      dbName: targetDbName,
+      maxPoolSize: 10,
+    })
+    .then(() => undefined)
+    .finally(() => {
+      inFlightConnect = null;
+    });
+
+  return inFlightConnect;
 }
 
 export async function disconnectDatabase(): Promise<void> {
-  await mongoose.disconnect();
+  if (inFlightDisconnect) {
+    return inFlightDisconnect;
+  }
 
-  logger.info("MongoDB connection closed");
-}
+  const state = mongoose.connection.readyState;
+  if (state === 0 || state === 99) {
+    return;
+  }
 
-export const DEFAULT_DATABASE_PING_TIMEOUT_MS = 2000;
+  intentionalDisconnect = true;
 
-let inFlightPing: Promise<boolean> | null = null;
+  inFlightDisconnect = mongoose
+    .disconnect()
+    .then(() => {
+      logger.info("MongoDB connection closed");
+    })
+    .finally(() => {
+      inFlightDisconnect = null;
+    });
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-export function isDatabaseConnected(): boolean {
-  return mongoose.connection.readyState === 1;
+  return inFlightDisconnect;
 }
 
 async function executeDatabasePing(timeoutMs: number): Promise<boolean> {
@@ -90,6 +162,13 @@ async function executeDatabasePing(timeoutMs: number): Promise<boolean> {
       return false;
     });
 
+  const trackedDriverPing = pingPromise.finally(() => {
+    if (activeDriverPing === trackedDriverPing) {
+      activeDriverPing = null;
+    }
+  });
+  activeDriverPing = trackedDriverPing;
+
   const timeoutPromise = new Promise<boolean>((resolve) => {
     timeoutId = setTimeout(() => {
       controller.abort();
@@ -99,7 +178,7 @@ async function executeDatabasePing(timeoutMs: number): Promise<boolean> {
   });
 
   try {
-    return await Promise.race([pingPromise, timeoutPromise]);
+    return await Promise.race([trackedDriverPing, timeoutPromise]);
   } finally {
     if (timeoutId !== undefined) {
       clearTimeout(timeoutId);
@@ -109,17 +188,22 @@ async function executeDatabasePing(timeoutMs: number): Promise<boolean> {
 
 /**
  * Verifies active MongoDB readiness using a bounded ping command.
- * Concurrent calls share a single in-flight probe to avoid ping accumulation.
+ * Concurrent calls share a single in-flight probe, and stalled timed-out
+ * driver pings block additional ping stacking until settled.
  */
 export async function pingDatabase(
   timeoutMs = DEFAULT_DATABASE_PING_TIMEOUT_MS,
 ): Promise<boolean> {
-  if (!isDatabaseConnected() || !mongoose.connection.db) {
+  if (isApplicationShuttingDown() || !isDatabaseConnected() || !mongoose.connection.db) {
     return false;
   }
 
   if (inFlightPing) {
     return inFlightPing;
+  }
+
+  if (activeDriverPing) {
+    return false;
   }
 
   const effectiveTimeoutMs =

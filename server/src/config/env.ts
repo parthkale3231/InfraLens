@@ -22,6 +22,8 @@ const envSchema = z.object({
   MONGODB_DB_NAME: z.string().trim().min(1, "Database name is required"),
 
   DNS_SERVERS: z.string().optional(),
+
+  SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(10000),
 });
 
 const parsedEnv = envSchema.safeParse(process.env);
