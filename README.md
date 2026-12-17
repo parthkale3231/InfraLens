@@ -56,6 +56,7 @@ npm run dev
 | Readiness     | http://localhost:5000/api/v1/health/ready |
 | Auth API      | http://localhost:5000/api/v1/auth         |
 | Resources API | http://localhost:5000/api/v1/resources    |
+| Incidents API | http://localhost:5000/api/v1/incidents    |
 
 ### Available Commands
 
@@ -73,6 +74,7 @@ npm run dev
 
 - [Infrastructure Inventory Management](docs/INFRASTRUCTURE.md)
 - [Dependency Mapping & Failure Impact](docs/DEPENDENCIES.md)
+- [Incident Management & Lifecycle](docs/INCIDENTS.md)
 - [Authentication & Session Architecture](docs/AUTHENTICATION.md)
 - [Authorization & Ownership Architecture](docs/AUTHORIZATION.md)
 - [Health Checks](docs/HEALTH_CHECKS.md)
