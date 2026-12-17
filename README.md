@@ -47,14 +47,15 @@ Create server/.env using server/.env.example.
 npm run dev
 ```
 
-| Service    | URL                                       |
-| ---------- | ----------------------------------------- |
-| Frontend   | http://localhost:5173                     |
-| Backend    | http://localhost:5000                     |
-| Health API | http://localhost:5000/api/v1/health       |
-| Liveness   | http://localhost:5000/api/v1/health/live  |
-| Readiness  | http://localhost:5000/api/v1/health/ready |
-| Auth API   | http://localhost:5000/api/v1/auth         |
+| Service       | URL                                       |
+| ------------- | ----------------------------------------- |
+| Frontend      | http://localhost:5173                     |
+| Backend       | http://localhost:5000                     |
+| Health API    | http://localhost:5000/api/v1/health       |
+| Liveness      | http://localhost:5000/api/v1/health/live  |
+| Readiness     | http://localhost:5000/api/v1/health/ready |
+| Auth API      | http://localhost:5000/api/v1/auth         |
+| Resources API | http://localhost:5000/api/v1/resources    |
 
 ### Available Commands
 
@@ -70,7 +71,9 @@ npm run dev
 
 ## Documentation
 
+- [Infrastructure Inventory Management](docs/INFRASTRUCTURE.md)
 - [Authentication & Session Architecture](docs/AUTHENTICATION.md)
+- [Authorization & Ownership Architecture](docs/AUTHORIZATION.md)
 - [Health Checks](docs/HEALTH_CHECKS.md)
 - [Graceful Shutdown & Lifecycle](docs/GRACEFUL_SHUTDOWN.md)
 - [Testing & CI Verification](docs/TESTING.md)
