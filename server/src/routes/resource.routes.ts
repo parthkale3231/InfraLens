@@ -6,6 +6,7 @@ import {
   getResourceDependencies,
   getTopology,
 } from "../controllers/dependency.controller.js";
+import { getResourceRootCause } from "../controllers/rootCause.controller.js";
 import {
   createResource,
   deleteResource,
@@ -55,5 +56,6 @@ resourceRouter.delete(
   deleteDependency,
 );
 resourceRouter.get("/:id/impact", getFailureImpact);
+resourceRouter.get("/:id/root-cause", getResourceRootCause);
 
 export default resourceRouter;

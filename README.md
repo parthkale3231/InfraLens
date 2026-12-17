@@ -75,6 +75,7 @@ npm run dev
 - [Infrastructure Inventory Management](docs/INFRASTRUCTURE.md)
 - [Dependency Mapping & Failure Impact](docs/DEPENDENCIES.md)
 - [Incident Management & Lifecycle](docs/INCIDENTS.md)
+- [Root Cause Analysis (RootLens)](docs/ROOT_CAUSE_ANALYSIS.md)
 - [Authentication & Session Architecture](docs/AUTHENTICATION.md)
 - [Authorization & Ownership Architecture](docs/AUTHORIZATION.md)
 - [Health Checks](docs/HEALTH_CHECKS.md)
