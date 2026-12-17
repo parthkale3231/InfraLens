@@ -14,6 +14,11 @@ export default defineConfig({
       MONGODB_DB_NAME: "infralens_test",
       LOG_LEVEL: "fatal",
       SHUTDOWN_TIMEOUT_MS: "10000",
+      JWT_SECRET: "infralens-test-only-jwt-secret-key-minimum-32-chars",
+      JWT_EXPIRES_IN_SECONDS: "28800",
+      JWT_ISSUER: "infralens-api",
+      JWT_AUDIENCE: "infralens-client",
+      AUTH_COOKIE_NAME: "infralens_session",
     },
   },
 });

@@ -54,6 +54,7 @@ npm run dev
 | Health API | http://localhost:5000/api/v1/health       |
 | Liveness   | http://localhost:5000/api/v1/health/live  |
 | Readiness  | http://localhost:5000/api/v1/health/ready |
+| Auth API   | http://localhost:5000/api/v1/auth         |
 
 ### Available Commands
 
@@ -69,6 +70,7 @@ npm run dev
 
 ## Documentation
 
+- [Authentication & Session Architecture](docs/AUTHENTICATION.md)
 - [Health Checks](docs/HEALTH_CHECKS.md)
 - [Graceful Shutdown & Lifecycle](docs/GRACEFUL_SHUTDOWN.md)
 - [Testing & CI Verification](docs/TESTING.md)
