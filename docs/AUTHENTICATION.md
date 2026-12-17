@@ -93,14 +93,15 @@ curl -i -X POST http://localhost:5000/api/v1/auth/register \
 
 ### 3.1 Password Hashing (Argon2id)
 
-Argon2id (`argon2.argon2id`) was chosen over bcrypt/PBKDF2 because it combines data-independent and data-dependent memory hardness (`memoryCost: 19456` KiB, `timeCost: 2`, `parallelism: 1`), resisting both GPU/ASIC brute-force attacks and side-channel cache attacks while letting `argon2` generate a unique random salt per password. `hashPassword` explicitly rejects existing Argon2 PHC strings to prevent double-hashing.
+Argon2id (`argon2.argon2id`) was chosen over bcrypt/PBKDF2 because it combines data-independent and data-dependent memory hardness (`memoryCost: 19456` KiB, `timeCost: 2`, `parallelism: 1`), resisting both GPU/ASIC brute-force attacks and side-channel cache attacks while letting `argon2` generate a unique random salt per password. `hashPassword` accepts any valid plaintext password (including strings resembling encoded hashes), while double-hashing prevention is enforced by invoking `hashPassword` strictly once during registration without Mongoose pre-save hashing hooks.
 
 ### 3.2 JWT Claims & Cookie Configuration
 
 - **Algorithm allowlist:** Strictly `HS256` on both `jwt.sign` and `jwt.verify`.
 - **Claims:** Only `sub`, `tokenVersion`, `iat`, `exp`, `iss`, and `aud` (validated via Zod). No passwords, hashes, or internal metadata are stored in tokens.
 - **Cookie:** `httpOnly: true`, `secure: env.NODE_ENV === "production"`, `sameSite: "lax"`, `path: "/"`, `maxAge: env.JWT_EXPIRES_IN_SECONDS * 1000`, with no `Domain` attribute.
-- **Same-site requirement:** `SameSite=Lax` with `credentials: true` assumes the frontend and backend share the same site in production (e.g., `app.example.com` and `api.example.com`, or local `localhost:5173` and `localhost:5000`).
+- **Same-site & HTTPS production assumption:** `SameSite=Lax` with `credentials: true` assumes the frontend and backend share the same site in production (for example, `app.example.com` and `api.example.com` behind HTTPS, or local `http://localhost:5173` and `http://localhost:5000`). In `NODE_ENV=production`, `Secure` cookies require TLS termination; cross-site top-level domains would require `SameSite=None; Secure` and are intentionally unsupported in this architecture.
+- **Response caching:** The `/api/v1/auth` router sets `Cache-Control: no-store` on all authentication responses (including `401`/`403` errors).
 
 ### 3.3 CSRF & Content-Type Protection
 
@@ -166,3 +167,4 @@ Browser clients (`fetch` / Axios) calling `/api/v1/auth/*` must:
 - `logout` invalidates all sessions for the user via `tokenVersion` rather than individual refresh-token session records.
 - In-memory `express-rate-limit` counters reset on process restart and do not synchronize across horizontally scaled replicas.
 - Email verification, password reset flows, and MFA are not part of this foundation milestone.
+- For resource-level ownership enforcement and future module integration, see [Authorization & Ownership Architecture](AUTHORIZATION.md).
