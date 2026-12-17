@@ -41,22 +41,18 @@ export interface IncidentRootCauseResult {
   evidenceLimitations: string[];
 }
 
-export async function loadOwnerInfrastructureGraph(
+/**
+ * Loads owner-scoped resource nodes selecting only non-sensitive topology fields
+ * required for RootLens and failure simulation overlays.
+ */
+export async function loadOwnerOverlayResources(
   ownerObjId: mongoose.Types.ObjectId,
-): Promise<{
-  nodes: RootCauseGraphNode[];
-  edges: GraphEdge[];
-}> {
-  const [resourceDocs, edgeDocs] = await Promise.all([
-    ResourceModel.find({ ownerId: ownerObjId })
-      .select("name type provider environment status region")
-      .lean(),
-    DependencyModel.find({ ownerId: ownerObjId })
-      .select("sourceResourceId targetResourceId")
-      .lean(),
-  ]);
+): Promise<RootCauseGraphNode[]> {
+  const resourceDocs = await ResourceModel.find({ ownerId: ownerObjId })
+    .select("name type provider environment status region")
+    .lean();
 
-  const nodes: RootCauseGraphNode[] = resourceDocs.map((doc) => ({
+  return resourceDocs.map((doc) => ({
     id: doc._id.toString(),
     name: doc.name,
     type: doc.type,
@@ -65,6 +61,20 @@ export async function loadOwnerInfrastructureGraph(
     status: doc.status,
     region: doc.region,
   }));
+}
+
+export async function loadOwnerInfrastructureGraph(
+  ownerObjId: mongoose.Types.ObjectId,
+): Promise<{
+  nodes: RootCauseGraphNode[];
+  edges: GraphEdge[];
+}> {
+  const [nodes, edgeDocs] = await Promise.all([
+    loadOwnerOverlayResources(ownerObjId),
+    DependencyModel.find({ ownerId: ownerObjId })
+      .select("sourceResourceId targetResourceId")
+      .lean(),
+  ]);
 
   const edges: GraphEdge[] = edgeDocs.map((doc) => ({
     id: doc._id.toString(),

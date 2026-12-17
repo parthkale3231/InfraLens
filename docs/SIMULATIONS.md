@@ -86,8 +86,8 @@ Reuses `analyzeRootCause` in [`rootCauseAnalysis.ts`](../server/src/utils/rootCa
 ## 6. Recovery Workflow & Execution Diagrams
 
 1. `POST /api/v1/simulations/:id/recover` verifies ownership and checks whether `simulation.status` is `ACTIVE` (`409 SIMULATION_ALREADY_RECOVERED` if already recovered).
-2. Atomically updates `simulation.status = "RECOVERED"`, `recoveredAt`, `durationMs`, and `recoveryNote` in a conditional `findOneAndUpdate` (`{ _id, ownerId, source: "SIMULATION", "simulation.status": "ACTIVE" }`) without blocking on incident timeline capacity.
-3. Best-effort appends `[Simulation recovered] <note>` to the incident timeline if non-reserved capacity allows (preserving reserved lifecycle transition slots).
+2. Atomically updates `simulation.status = "RECOVERED"`, `recoveredAt`, `durationMs`, and `recoveryNote` in a conditional `findOneAndUpdate` (`{ _id, ownerId, source: "SIMULATION", "simulation.status": "ACTIVE" }`) without blocking on incident timeline capacity. Failures of this primary recovery write propagate cleanly via `errorMiddleware` without claiming recovery succeeded.
+3. Calls `tryAppendRecoveryTimelineNote()` to append `[Simulation recovered] <note>` **best-effort** as an independent secondary operation. Reserved lifecycle transition slots (`RESERVED_LIFECYCLE_SLOTS`) are preserved atomically; if timeline capacity is reserved/full or the optional note write fails (`logged safely via Pino without credentials or unvalidated inputs`), recovery still completes with HTTP `200` and sets `timelineNoteAppended: false` (`true` when appended).
 4. Leaves `ResourceModel.status` untouched so any operator health updates made during the simulation survive, and keeps the incident open for explicit resolution via `PATCH /api/v1/incidents/:id/status`.
 
 ```mermaid
@@ -147,7 +147,8 @@ Example `POST /api/v1/simulations/:id/recover` request:
 
 ## 8. Concurrency & Known Limitations
 
-- **Active limit enforcement:** In-process `withOwnerLock` + database partial unique index (`unique_active_simulation_per_owner`) enforce one active simulation per owner both inside one process and across horizontally scaled instances.
-- **Recovery atomicity:** Conditional `findOneAndUpdate` on `"simulation.status": "ACTIVE"` ensures concurrent recovery calls resolve `{200, 409 SIMULATION_ALREADY_RECOVERED}` with zero duplicate state mutations.
+- **Simulation creation consistency:** `startSimulation` pre-fetches owner-scoped overlay resources inside `withOwnerLock` before creating the incident + simulation document and builds the response overlay from those in-memory nodes plus the persisted `impactSnapshot`, eliminating post-persistence graph queries. While `withOwnerLock` and `unique_active_simulation_per_owner` prevent duplicate active simulations, if a network drop interrupts the HTTP response or primary write acknowledgment after MongoDB commits, a retry may encounter `409 ACTIVE_SIMULATION_EXISTS`; clients can inspect `GET /api/v1/simulations/active` to reconcile state.
+- **Recovery atomicity vs. optional note:** Only the state transition (`ACTIVE -> RECOVERED`, `recoveredAt`, `durationMs`, `recoveryNote`) is guaranteed by a single conditional atomic update; `timelineNoteAppended` indicates whether the secondary timeline entry succeeded (`true`) or was skipped/failed (`false`).
+- **Simulation history projection:** `listSimulations` uses a strict inclusion projection (`incidentNumber`, `status`, `severity`, `simulation`, and `impactSnapshot` summary scalar fields), omitting `timeline` and `impactSnapshot.affectedResources` from database reads.
 - **Snapshot membership stays frozen:** Adding new downstream dependents to the target resource after simulation start does not alter the existing simulation's frozen `impactSnapshot` overlay until a new simulation is started.
 - **Simulated vs. historical analysis:** Only one `RESOURCE_FAILURE` simulation target per active simulation is supported in this MVP.

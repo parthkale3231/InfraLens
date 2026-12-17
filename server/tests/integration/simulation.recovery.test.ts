@@ -2,7 +2,7 @@ import { MAX_INCIDENT_TIMELINE_EVENTS } from "@infralens/shared";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import mongoose from "mongoose";
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import app from "../../src/app.js";
 import {
   connectDatabase,
@@ -10,6 +10,7 @@ import {
   isDatabaseConnected,
 } from "../../src/config/database.js";
 import { env } from "../../src/config/env.js";
+import { logger } from "../../src/config/logger.js";
 import { CounterModel } from "../../src/models/counter.model.js";
 import { DependencyModel } from "../../src/models/dependency.model.js";
 import { IncidentModel } from "../../src/models/incident.model.js";
@@ -83,6 +84,7 @@ describe("Failure Simulation recovery, concurrency, history, and timeline edge c
   }, 120_000);
 
   beforeEach(async () => {
+    vi.restoreAllMocks();
     bindShutdownStateChecker(() => false);
     if (!isDatabaseConnected() && mongoUri) {
       await connectDatabase({ uri: mongoUri, dbName: SIM_REC_TEST_DB });
@@ -275,5 +277,112 @@ describe("Failure Simulation recovery, concurrency, history, and timeline edge c
           })
       ).status,
     ).toBe(200);
+  });
+
+  it("completes recovery with 200 and timelineNoteAppended: false when optional timeline write fails, without leaking secrets or reversing recovery", async () => {
+    const { agent } = await registerAgent("BestEffort Owner", "besteffort@example.com");
+    const dbId = await createResource(agent, "best-effort-db", "WARNING");
+
+    const startRes = await agent
+      .post("/api/v1/simulations")
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ resourceId: dbId });
+    expect(startRes.status).toBe(201);
+    const simId = startRes.body.data.simulation.id as string;
+
+    // 1. Primary recovery write fails -> must still reject safely without marking RECOVERED.
+    const origFindOneAndUpdate = IncidentModel.findOneAndUpdate.bind(IncidentModel);
+    vi.spyOn(IncidentModel, "findOneAndUpdate").mockImplementationOnce((() => ({
+      select: () => ({
+        lean: () =>
+          Promise.reject(new Error("mongodb+srv://user:PrimarySecret@cluster/fail")),
+      }),
+    })) as unknown as typeof IncidentModel.findOneAndUpdate);
+
+    const primaryFail = await agent
+      .post(`/api/v1/simulations/${simId}/recover`)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ recoveryNote: "Attempt recovery during primary outage." });
+
+    vi.restoreAllMocks();
+
+    expect(primaryFail.status).toBe(500);
+    expect(primaryFail.body.code).toBe("INTERNAL_SERVER_ERROR");
+    expect(JSON.stringify(primaryFail.body)).not.toContain("PrimarySecret");
+    expect((await IncidentModel.findById(simId).lean())?.simulation?.status).toBe(
+      "ACTIVE",
+    );
+
+    // 2. Primary recovery succeeds, but optional timeline note findOneAndUpdate rejects.
+    let updateCalls = 0;
+    vi.spyOn(IncidentModel, "findOneAndUpdate").mockImplementation(((
+      ...args: Parameters<typeof origFindOneAndUpdate>
+    ) => {
+      updateCalls += 1;
+      if (updateCalls === 2) {
+        return {
+          select: () => ({
+            lean: () =>
+              Promise.reject(
+                new Error("mongodb+srv://admin:TimelineSecret99@cluster/note-fail"),
+              ),
+          }),
+        } as unknown as ReturnType<typeof origFindOneAndUpdate>;
+      }
+
+      return origFindOneAndUpdate(...args);
+    }) as unknown as typeof IncidentModel.findOneAndUpdate);
+    const loggerWarnSpy = vi.spyOn(logger, "warn");
+
+    const partialOk = await agent
+      .post(`/api/v1/simulations/${simId}/recover`)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ recoveryNote: "Simulated failover restored cleanly." });
+
+    vi.restoreAllMocks();
+
+    expect(partialOk.status).toBe(200);
+    expect(partialOk.body.data).toMatchObject({
+      overlay: null,
+      incidentStatus: "OPEN",
+      incidentRemainsOpen: true,
+      timelineNoteAppended: false,
+      simulation: {
+        id: simId,
+        status: "RECOVERED",
+        recoveryNote: "Simulated failover restored cleanly.",
+      },
+    });
+    expect(partialOk.body.data.simulation.recoveredAt).toEqual(expect.any(String));
+    expect(partialOk.body.data.simulation.durationMs).toBeGreaterThanOrEqual(0);
+
+    // Log diagnostic contains safe metadata only, never synthetic credentials.
+    expect(loggerWarnSpy).toHaveBeenCalledTimes(1);
+    const warnMeta = JSON.stringify(loggerWarnSpy.mock.calls);
+    expect(warnMeta).toContain(simId);
+    expect(warnMeta).not.toContain("TimelineSecret99");
+    expect(warnMeta).not.toContain("mongodb+srv");
+
+    // Persisted DB state: simulation is RECOVERED, original timeline intact, resource health untouched.
+    const persisted = await IncidentModel.findById(simId).lean();
+    expect(persisted?.simulation?.status).toBe("RECOVERED");
+    expect(persisted?.simulation?.recoveryNote).toBe(
+      "Simulated failover restored cleanly.",
+    );
+    expect(persisted?.timeline).toHaveLength(1);
+    expect(persisted?.timeline[0]?.type).toBe("INCIDENT_CREATED");
+    expect((await ResourceModel.findById(dbId).lean())?.status).toBe("WARNING");
+
+    // Active simulation cleared & repeated recovery conflicts with 409.
+    expect((await agent.get("/api/v1/simulations/active")).body.data).toEqual({
+      simulation: null,
+      overlay: null,
+    });
+    const repeated = await agent
+      .post(`/api/v1/simulations/${simId}/recover`)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ recoveryNote: "Repeat call" });
+    expect(repeated.status).toBe(409);
+    expect(repeated.body.code).toBe("SIMULATION_ALREADY_RECOVERED");
   });
 });

@@ -417,4 +417,95 @@ describe("Failure Simulation lifecycle, concurrency, isolation, and analytics in
       .send({ resourceId: resC });
     expect(recoverCreate.status).toBe(201);
   });
+
+  it("aborts cleanly on pre-creation overlay resource query failure, performs no post-create graph reads, and keeps list projection lightweight", async () => {
+    const userA = await registerAgent("PreFetch Owner", "prefetch@example.com");
+    const targetId = await createResource(userA, {
+      name: "prefetch-db",
+      status: "HEALTHY",
+    });
+    const callerId = await createResource(userA, {
+      name: "prefetch-api",
+      type: "API_SERVICE",
+      status: "HEALTHY",
+    });
+    await linkDependency(userA, callerId, targetId);
+
+    // 1. Pre-creation overlay ResourceModel.find rejection aborts cleanly before persistence.
+    vi.spyOn(ResourceModel, "find").mockImplementationOnce((() => ({
+      select: () => ({
+        lean: () =>
+          Promise.reject(new Error("mongodb+srv://user:PreFetchSecret@cluster/fail")),
+      }),
+    })) as unknown as typeof ResourceModel.find);
+
+    const failRes = await userA
+      .post("/api/v1/simulations")
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ resourceId: targetId });
+
+    expect(failRes.status).toBe(500);
+    expect(failRes.body.code).toBe("INTERNAL_SERVER_ERROR");
+    expect(JSON.stringify(failRes.body)).not.toContain("PreFetchSecret");
+    expect(await IncidentModel.countDocuments({ source: "SIMULATION" })).toBe(0);
+    expect(
+      (await userA.get("/api/v1/simulations/active")).body.data.simulation,
+    ).toBeNull();
+
+    vi.restoreAllMocks();
+
+    // 2. Subsequent creation succeeds, returns full overlay, preserves DB health, and avoids post-create ResourceModel reads.
+    const callOrder: string[] = [];
+    const origFind = ResourceModel.find.bind(ResourceModel);
+    const origCreate = IncidentModel.create.bind(IncidentModel);
+    vi.spyOn(ResourceModel, "find").mockImplementation(((
+      ...args: Parameters<typeof origFind>
+    ) => {
+      callOrder.push("ResourceModel.find");
+      return origFind(...args);
+    }) as unknown as typeof ResourceModel.find);
+    vi.spyOn(IncidentModel, "create").mockImplementation(((
+      ...args: Parameters<typeof origCreate>
+    ) => {
+      callOrder.push("IncidentModel.create");
+      return origCreate(...args);
+    }) as unknown as typeof IncidentModel.create);
+
+    const okRes = await userA
+      .post("/api/v1/simulations")
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ resourceId: targetId });
+
+    vi.restoreAllMocks();
+
+    expect(okRes.status).toBe(201);
+    expect(okRes.body.data.overlay.summary).toEqual({
+      totalResources: 2,
+      failedCount: 1,
+      impactedCount: 1,
+      unaffectedCount: 0,
+    });
+    expect(callOrder[callOrder.length - 1]).toBe("IncidentModel.create");
+    expect((await ResourceModel.findById(targetId).lean())?.status).toBe("HEALTHY");
+
+    // Duplicate active protection still holds cleanly.
+    const dupRes = await userA
+      .post("/api/v1/simulations")
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ resourceId: callerId });
+    expect(dupRes.status).toBe(409);
+    expect(dupRes.body.code).toBe("ACTIVE_SIMULATION_EXISTS");
+
+    // Paginated simulation listing returns summary without affectedResources or timeline bloat.
+    const listRes = await userA.get("/api/v1/simulations");
+    expect(listRes.status).toBe(200);
+    expect(listRes.body.data.simulations).toHaveLength(1);
+    expect(listRes.body.data.simulations[0]).toMatchObject({
+      incidentNumber: "INC-0001",
+      status: "ACTIVE",
+      impactSummary: { totalAffected: 1, directlyAffected: 1 },
+    });
+    expect(listRes.body.data.simulations[0]).not.toHaveProperty("timeline");
+    expect(listRes.body.data.simulations[0]).not.toHaveProperty("impactSnapshot");
+  });
 });

@@ -7,6 +7,7 @@ import {
   type SimulationType,
 } from "@infralens/shared";
 import mongoose from "mongoose";
+import { logger } from "../config/logger.js";
 import { AppError } from "../errors/AppError.js";
 import {
   IncidentModel,
@@ -17,7 +18,6 @@ import {
   type IOriginResourceSnapshot,
   type IncidentDto,
 } from "../models/incident.model.js";
-import { ResourceModel } from "../models/resource.model.js";
 import {
   buildOwnedResourceFilter,
   buildOwnedScopeFilter,
@@ -34,7 +34,10 @@ import {
 } from "../utils/simulationOverlay.js";
 import { createIncidentWithinOwnerLock, toSimulationDto } from "./incident.service.js";
 import type { PaginationMeta } from "./resource.service.js";
-import { loadOwnerInfrastructureGraph } from "./rootCause.service.js";
+import {
+  loadOwnerInfrastructureGraph,
+  loadOwnerOverlayResources,
+} from "./rootCause.service.js";
 
 export interface SimulationImpactSummaryDto {
   totalAffected: number;
@@ -104,7 +107,14 @@ type SimulationIncidentProjection = {
   status: IIncident["status"];
   severity: IIncident["severity"];
   simulation?: IIncidentSimulation;
-  impactSnapshot: Omit<IImpactSnapshot, "affectedResources"> & {
+  impactSnapshot: Pick<
+    IImpactSnapshot,
+    | "capturedAt"
+    | "totalAffected"
+    | "directlyAffected"
+    | "indirectlyAffected"
+    | "maximumDepth"
+  > & {
     affectedResources?: IImpactSnapshot["affectedResources"];
   };
 };
@@ -208,12 +218,12 @@ export async function startSimulation(
       );
     }
 
-    const targetResource = await ResourceModel.findOne({
-      _id: resourceObjId,
-      ownerId: ownerObjId,
-    })
-      .select("name environment")
-      .lean();
+    // Pre-fetch overlay resource nodes inside the owner lock BEFORE persistence so any
+    // query failure aborts cleanly without leaving an active simulation persisted.
+    const overlayResources = await loadOwnerOverlayResources(ownerObjId);
+    const targetResource = overlayResources.find(
+      (node) => node.id === normalizedResourceId,
+    );
 
     if (!targetResource) {
       throw new AppError("Infrastructure resource not found", 404, "RESOURCE_NOT_FOUND");
@@ -257,9 +267,8 @@ export async function startSimulation(
       throw error;
     }
 
-    const { nodes } = await loadOwnerInfrastructureGraph(ownerObjId);
     const overlay = buildSimulationOverlay(
-      nodes,
+      overlayResources,
       normalizedResourceId,
       incident.impactSnapshot.affectedResources,
     );
@@ -318,10 +327,10 @@ export async function getActiveSimulation(
     return { simulation: null, overlay: null };
   }
 
-  const { nodes } = await loadOwnerInfrastructureGraph(ownerObjId);
+  const overlayResources = await loadOwnerOverlayResources(ownerObjId);
   const simulation = buildSimulationDto(activeDoc);
   const overlay = buildSimulationOverlay(
-    nodes,
+    overlayResources,
     simulation.targetResourceId,
     activeDoc.impactSnapshot.affectedResources,
   );
@@ -354,11 +363,10 @@ export async function listSimulations(
   const skip = (query.page - 1) * query.limit;
 
   const [docs, total] = await Promise.all([
-    IncidentModel.find(mongoFilter, {
-      "impactSnapshot.affectedResources": 0,
-      timeline: 0,
-    })
-      .select("incidentNumber status severity simulation impactSnapshot")
+    IncidentModel.find(mongoFilter)
+      .select(
+        "incidentNumber status severity simulation impactSnapshot.capturedAt impactSnapshot.totalAffected impactSnapshot.directlyAffected impactSnapshot.indirectlyAffected impactSnapshot.maximumDepth",
+      )
       .sort(sort)
       .skip(skip)
       .limit(query.limit)
@@ -405,9 +413,9 @@ export async function getSimulationById(
   let overlay: SimulationOverlayResult | null = null;
 
   if (simulation.status === "ACTIVE") {
-    const { nodes } = await loadOwnerInfrastructureGraph(ownerObjId);
+    const overlayResources = await loadOwnerOverlayResources(ownerObjId);
     overlay = buildSimulationOverlay(
-      nodes,
+      overlayResources,
       simulation.targetResourceId,
       doc.impactSnapshot.affectedResources,
     );
@@ -513,8 +521,78 @@ export async function analyzeSimulationRootCause(
 }
 
 /**
+ * Best-effort secondary append of a recovery timeline note respecting reserved
+ * lifecycle capacity. Never throws or reverses a completed simulation recovery.
+ */
+async function tryAppendRecoveryTimelineNote(
+  simulationObjId: mongoose.Types.ObjectId,
+  ownerObjId: mongoose.Types.ObjectId,
+  recoveredAt: Date,
+  recoveryNote: string,
+): Promise<boolean> {
+  const reservedSlotsExpr = {
+    $switch: {
+      branches: [
+        { case: { $eq: ["$status", "OPEN"] }, then: RESERVED_LIFECYCLE_SLOTS.OPEN },
+        {
+          case: { $eq: ["$status", "INVESTIGATING"] },
+          then: RESERVED_LIFECYCLE_SLOTS.INVESTIGATING,
+        },
+        {
+          case: { $eq: ["$status", "MITIGATED"] },
+          then: RESERVED_LIFECYCLE_SLOTS.MITIGATED,
+        },
+        {
+          case: { $eq: ["$status", "RESOLVED"] },
+          then: RESERVED_LIFECYCLE_SLOTS.RESOLVED,
+        },
+      ],
+      default: RESERVED_LIFECYCLE_SLOTS.OPEN,
+    },
+  };
+
+  const recoveryTimelineEvent: IIncidentTimelineEvent = {
+    id: new mongoose.Types.ObjectId().toString(),
+    type: "NOTE_ADDED",
+    timestamp: recoveredAt,
+    actorId: ownerObjId,
+    message: `[Simulation recovered] ${recoveryNote}`,
+  };
+
+  try {
+    const timelineUpdated = await IncidentModel.findOneAndUpdate(
+      {
+        _id: simulationObjId,
+        ownerId: ownerObjId,
+        $expr: {
+          $lte: [
+            { $add: [{ $size: "$timeline" }, 1, reservedSlotsExpr] },
+            MAX_INCIDENT_TIMELINE_EVENTS,
+          ],
+        },
+      },
+      { $push: { timeline: recoveryTimelineEvent } },
+      { returnDocument: "after" },
+    )
+      .select("_id")
+      .lean();
+
+    return Boolean(timelineUpdated);
+  } catch (error: unknown) {
+    logger.warn(
+      {
+        simulationId: simulationObjId.toString(),
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      },
+      "Optional simulation recovery timeline note failed to append",
+    );
+    return false;
+  }
+}
+
+/**
  * Atomically marks an ACTIVE simulation as RECOVERED, computes `durationMs`,
- * removes overlay participation, and attempts a non-blocking timeline note append
+ * removes overlay participation, and attempts a best-effort timeline note append
  * without altering ResourceModel statuses or bypassing incident workflow resolution.
  */
 export async function recoverSimulation(
@@ -592,53 +670,12 @@ export async function recoverSimulation(
     );
   }
 
-  // Record recovery on the incident timeline best-effort without ever blocking recovery
-  // or consuming reserved lifecycle transition slots.
-  const reservedSlotsExpr = {
-    $switch: {
-      branches: [
-        { case: { $eq: ["$status", "OPEN"] }, then: RESERVED_LIFECYCLE_SLOTS.OPEN },
-        {
-          case: { $eq: ["$status", "INVESTIGATING"] },
-          then: RESERVED_LIFECYCLE_SLOTS.INVESTIGATING,
-        },
-        {
-          case: { $eq: ["$status", "MITIGATED"] },
-          then: RESERVED_LIFECYCLE_SLOTS.MITIGATED,
-        },
-        {
-          case: { $eq: ["$status", "RESOLVED"] },
-          then: RESERVED_LIFECYCLE_SLOTS.RESOLVED,
-        },
-      ],
-      default: RESERVED_LIFECYCLE_SLOTS.OPEN,
-    },
-  };
-
-  const recoveryTimelineEvent: IIncidentTimelineEvent = {
-    id: new mongoose.Types.ObjectId().toString(),
-    type: "NOTE_ADDED",
-    timestamp: recoveredAt,
-    actorId: ownerObjId,
-    message: `[Simulation recovered] ${input.recoveryNote}`,
-  };
-
-  const timelineUpdated = await IncidentModel.findOneAndUpdate(
-    {
-      _id: simulationObjId,
-      ownerId: ownerObjId,
-      $expr: {
-        $lte: [
-          { $add: [{ $size: "$timeline" }, 1, reservedSlotsExpr] },
-          MAX_INCIDENT_TIMELINE_EVENTS,
-        ],
-      },
-    },
-    { $push: { timeline: recoveryTimelineEvent } },
-    { returnDocument: "after" },
-  )
-    .select("_id")
-    .lean();
+  const timelineNoteAppended = await tryAppendRecoveryTimelineNote(
+    simulationObjId,
+    ownerObjId,
+    recoveredAt,
+    input.recoveryNote,
+  );
 
   const simulation = buildSimulationDto(updated);
 
@@ -647,7 +684,7 @@ export async function recoverSimulation(
     overlay: null,
     incidentStatus: updated.status,
     incidentRemainsOpen: updated.status !== "RESOLVED",
-    timelineNoteAppended: Boolean(timelineUpdated),
+    timelineNoteAppended,
     note:
       updated.status === "RESOLVED"
         ? "Simulation overlay cleared. Associated incident is already RESOLVED."
