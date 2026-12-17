@@ -9,6 +9,7 @@ import authRouter from "./routes/auth.routes.js";
 import healthRouter from "./routes/health.routes.js";
 import incidentRouter from "./routes/incident.routes.js";
 import resourceRouter from "./routes/resource.routes.js";
+import simulationRouter from "./routes/simulation.routes.js";
 import { notFoundMiddleware } from "./middlewares/notFound.middleware.js";
 import { errorMiddleware } from "./middlewares/error.middleware.js";
 
@@ -55,6 +56,7 @@ app.use("/api/v1/health", healthRouter);
 app.use("/api/v1/auth", authRouter);
 app.use("/api/v1/resources", resourceRouter);
 app.use("/api/v1/incidents", incidentRouter);
+app.use("/api/v1/simulations", simulationRouter);
 
 app.use(notFoundMiddleware);
 app.use(errorMiddleware);

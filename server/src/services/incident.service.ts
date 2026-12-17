@@ -6,6 +6,8 @@ import {
   type CreateIncidentNoteInput,
   type IncidentQueryInput,
   type IncidentSeverity,
+  type IncidentSource,
+  type IncidentStatsQueryInput,
   type UpdateIncidentStatusInput,
 } from "@infralens/shared";
 import mongoose from "mongoose";
@@ -15,8 +17,10 @@ import {
   IncidentModel,
   type IImpactSnapshot,
   type IIncident,
+  type IIncidentSimulation,
   type IIncidentTimelineEvent,
   type IncidentDto,
+  type IncidentSimulationDto,
   type IncidentSummaryDto,
   type IncidentTimelineEventDto,
 } from "../models/incident.model.js";
@@ -124,6 +128,29 @@ function sortTimelineChronologically(
     .map(({ event }) => toTimelineEventDto(event));
 }
 
+export function toSimulationDto(simulation: IIncidentSimulation): IncidentSimulationDto {
+  return {
+    status: simulation.status,
+    type: simulation.type,
+    targetResourceId: simulation.targetResourceId.toString(),
+    targetResourceSnapshot: {
+      id: simulation.targetResourceSnapshot.id,
+      name: simulation.targetResourceSnapshot.name,
+      environment: simulation.targetResourceSnapshot.environment,
+      type: simulation.targetResourceSnapshot.type,
+      provider: simulation.targetResourceSnapshot.provider,
+    },
+    startedAt: simulation.startedAt.toISOString(),
+    ...(simulation.recoveredAt !== undefined && {
+      recoveredAt: simulation.recoveredAt.toISOString(),
+    }),
+    ...(simulation.durationMs !== undefined && { durationMs: simulation.durationMs }),
+    ...(simulation.recoveryNote !== undefined && {
+      recoveryNote: simulation.recoveryNote,
+    }),
+  };
+}
+
 function toIncidentSummaryDto(doc: IncidentListProjection): IncidentSummaryDto {
   return {
     id: doc._id.toString(),
@@ -133,6 +160,9 @@ function toIncidentSummaryDto(doc: IncidentListProjection): IncidentSummaryDto {
     severity: doc.severity,
     status: doc.status,
     source: doc.source,
+    ...(doc.simulation !== undefined && {
+      simulation: toSimulationDto(doc.simulation),
+    }),
     originResourceId: doc.originResourceId.toString(),
     originResourceSnapshot: {
       id: doc.originResourceSnapshot.id,
@@ -168,7 +198,7 @@ function toIncidentSummaryDto(doc: IncidentListProjection): IncidentSummaryDto {
   };
 }
 
-function toIncidentDto(doc: IncidentRecord): IncidentDto {
+export function toIncidentDto(doc: IncidentRecord): IncidentDto {
   return {
     id: doc._id.toString(),
     incidentNumber: doc.incidentNumber,
@@ -177,6 +207,9 @@ function toIncidentDto(doc: IncidentRecord): IncidentDto {
     severity: doc.severity,
     status: doc.status,
     source: doc.source,
+    ...(doc.simulation !== undefined && {
+      simulation: toSimulationDto(doc.simulation),
+    }),
     originResourceId: doc.originResourceId.toString(),
     originResourceSnapshot: {
       id: doc.originResourceSnapshot.id,
@@ -223,6 +256,120 @@ function toIncidentDto(doc: IncidentRecord): IncidentDto {
   };
 }
 
+export interface InternalIncidentCreationOptions {
+  ownerObjId: mongoose.Types.ObjectId;
+  normalizedOwnerId: string;
+  originObjId: mongoose.Types.ObjectId;
+  normalizedOriginId: string;
+  title: string;
+  description: string;
+  severity: IncidentSeverity;
+  source: IncidentSource;
+  timelineMessage?: (incidentNumber: string, resourceName: string) => string;
+  simulationBuilder?: (
+    now: Date,
+    originSnapshot: {
+      id: string;
+      name: string;
+      environment: IImpactSnapshot["originEnvironment"];
+      type: IImpactSnapshot["originResourceType"];
+      provider: IImpactSnapshot["originProvider"];
+    },
+  ) => IIncidentSimulation;
+}
+
+/**
+ * Shared atomic incident + BFS snapshot creation helper.
+ * Caller MUST already hold the per-owner `withOwnerLock` to avoid nested lock deadlocks.
+ */
+export async function createIncidentWithinOwnerLock(
+  options: InternalIncidentCreationOptions,
+): Promise<IncidentDto> {
+  const originResource = await ResourceModel.findOne({
+    _id: options.originObjId,
+    ownerId: options.ownerObjId,
+  })
+    .select("name environment type provider")
+    .lean();
+
+  if (!originResource) {
+    throw new AppError("Infrastructure resource not found", 404, "RESOURCE_NOT_FOUND");
+  }
+
+  const impact = await getFailureImpactAnalysis(
+    options.normalizedOwnerId,
+    options.normalizedOriginId,
+  );
+
+  if (impact.affectedResources.length > MAX_INCIDENT_SNAPSHOT_AFFECTED_RESOURCES) {
+    throw new AppError(
+      `Failure impact snapshot exceeds maximum supported size of ${MAX_INCIDENT_SNAPSHOT_AFFECTED_RESOURCES} affected resources and was not truncated`,
+      422,
+      "IMPACT_SNAPSHOT_LIMIT_EXCEEDED",
+    );
+  }
+
+  const incidentNumber = await generateNextIncidentNumber(options.ownerObjId);
+  const now = new Date();
+
+  const originSnapshot = {
+    id: options.normalizedOriginId,
+    name: originResource.name,
+    environment: originResource.environment,
+    type: originResource.type,
+    provider: originResource.provider,
+  };
+
+  const initialEvent: IIncidentTimelineEvent = {
+    id: new mongoose.Types.ObjectId().toString(),
+    type: "INCIDENT_CREATED",
+    timestamp: now,
+    actorId: options.ownerObjId,
+    message: options.timelineMessage
+      ? options.timelineMessage(incidentNumber, originResource.name)
+      : `Incident ${incidentNumber} opened for ${originResource.name}`,
+    newStatus: "OPEN",
+  };
+
+  const simulation = options.simulationBuilder?.(now, originSnapshot);
+
+  const created = await IncidentModel.create({
+    ownerId: options.ownerObjId,
+    incidentNumber,
+    title: options.title,
+    description: options.description,
+    severity: options.severity,
+    status: "OPEN",
+    source: options.source,
+    ...(simulation !== undefined && { simulation }),
+    originResourceId: options.originObjId,
+    originResourceSnapshot: originSnapshot,
+    impactSnapshot: {
+      capturedAt: now,
+      originResourceId: originSnapshot.id,
+      originResourceName: originSnapshot.name,
+      originEnvironment: originSnapshot.environment,
+      originResourceType: originSnapshot.type,
+      originProvider: originSnapshot.provider,
+      totalAffected: impact.summary.totalAffected,
+      directlyAffected: impact.summary.directlyAffected,
+      indirectlyAffected: impact.summary.indirectlyAffected,
+      maximumDepth: impact.summary.maximumDepth,
+      affectedResources: impact.affectedResources.map((item) => ({
+        resourceId: item.id,
+        name: item.name,
+        distance: item.distance,
+        impactType: item.impactType,
+      })),
+    },
+    timeline: [initialEvent],
+    openedAt: now,
+    reopenedCount: 0,
+  });
+
+  return toIncidentDto(created);
+}
+
 /**
  * Registers a manual incident against an owned resource and captures an
  * immutable BFS failure impact snapshot at creation time.
@@ -239,83 +386,18 @@ export async function createIncident(
 
   // Serialize snapshot capture against in-process graph mutations without
   // acquiring a nested lock (getFailureImpactAnalysis does not call withOwnerLock).
-  return withOwnerLock(normalizedOwnerId, async () => {
-    const originResource = await ResourceModel.findOne({
-      _id: originObjId,
-      ownerId: ownerObjId,
-    })
-      .select("name environment type provider")
-      .lean();
-
-    if (!originResource) {
-      throw new AppError("Infrastructure resource not found", 404, "RESOURCE_NOT_FOUND");
-    }
-
-    const impact = await getFailureImpactAnalysis(normalizedOwnerId, normalizedOriginId);
-
-    if (impact.affectedResources.length > MAX_INCIDENT_SNAPSHOT_AFFECTED_RESOURCES) {
-      throw new AppError(
-        `Failure impact snapshot exceeds maximum supported size of ${MAX_INCIDENT_SNAPSHOT_AFFECTED_RESOURCES} affected resources and was not truncated`,
-        422,
-        "IMPACT_SNAPSHOT_LIMIT_EXCEEDED",
-      );
-    }
-
-    const incidentNumber = await generateNextIncidentNumber(ownerObjId);
-    const now = new Date();
-
-    const originSnapshot = {
-      id: normalizedOriginId,
-      name: originResource.name,
-      environment: originResource.environment,
-      type: originResource.type,
-      provider: originResource.provider,
-    };
-
-    const initialEvent: IIncidentTimelineEvent = {
-      id: new mongoose.Types.ObjectId().toString(),
-      type: "INCIDENT_CREATED",
-      timestamp: now,
-      actorId: ownerObjId,
-      message: `Incident ${incidentNumber} opened for ${originResource.name}`,
-      newStatus: "OPEN",
-    };
-
-    const created = await IncidentModel.create({
-      ownerId: ownerObjId,
-      incidentNumber,
+  return withOwnerLock(normalizedOwnerId, () =>
+    createIncidentWithinOwnerLock({
+      ownerObjId,
+      normalizedOwnerId,
+      originObjId,
+      normalizedOriginId,
       title: input.title,
       description: input.description,
       severity: input.severity,
-      status: "OPEN",
       source: "MANUAL",
-      originResourceId: originObjId,
-      originResourceSnapshot: originSnapshot,
-      impactSnapshot: {
-        capturedAt: now,
-        originResourceId: originSnapshot.id,
-        originResourceName: originSnapshot.name,
-        originEnvironment: originSnapshot.environment,
-        originResourceType: originSnapshot.type,
-        originProvider: originSnapshot.provider,
-        totalAffected: impact.summary.totalAffected,
-        directlyAffected: impact.summary.directlyAffected,
-        indirectlyAffected: impact.summary.indirectlyAffected,
-        maximumDepth: impact.summary.maximumDepth,
-        affectedResources: impact.affectedResources.map((item) => ({
-          resourceId: item.id,
-          name: item.name,
-          distance: item.distance,
-          impactType: item.impactType,
-        })),
-      },
-      timeline: [initialEvent],
-      openedAt: now,
-      reopenedCount: 0,
-    });
-
-    return toIncidentDto(created);
-  });
+    }),
+  );
 }
 
 export async function listIncidents(
@@ -330,6 +412,10 @@ export async function listIncidents(
 
   if (query.status !== undefined) {
     extraFilter["status"] = query.status;
+  }
+
+  if (query.source !== undefined) {
+    extraFilter["source"] = query.source;
   }
 
   if (query.originResourceId !== undefined) {
@@ -650,15 +736,23 @@ export async function addInvestigationNote(
 /**
  * Aggregates owner-scoped incident counts, severity distribution, and MTTR
  * directly inside MongoDB without loading full incident documents into Node.js.
+ *
+ * Defaults to `source: "MANUAL"` so practice failure simulations do not pollute
+ * operational incident counts or MTTR unless `?source=SIMULATION` is requested.
  */
-export async function getIncidentStats(ownerId: string): Promise<IncidentStatsResult> {
+export async function getIncidentStats(
+  ownerId: string,
+  query: IncidentStatsQueryInput = {},
+): Promise<IncidentStatsResult> {
   const scopedFilter = buildOwnedScopeFilter(ownerId);
   const ownerObjId = new mongoose.Types.ObjectId(scopedFilter.ownerId);
+  const sourceFilter: IncidentSource = query.source ?? "MANUAL";
 
   const [facet] = await IncidentModel.aggregate<IncidentStatsFacetResult>([
     {
       $match: {
         ownerId: ownerObjId,
+        source: sourceFilter,
       },
     },
     {
