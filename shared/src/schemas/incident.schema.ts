@@ -107,11 +107,17 @@ export const incidentQuerySchema = z.strictObject({
     .optional(),
   severity: incidentSeveritySchema.optional(),
   status: incidentStatusSchema.optional(),
+  source: incidentSourceSchema.optional(),
   originResourceId: resourceIdSchema.optional(),
   sortOrder: z.enum(["asc", "desc"]).default("desc"),
+});
+
+export const incidentStatsQuerySchema = z.strictObject({
+  source: incidentSourceSchema.optional(),
 });
 
 export type CreateIncidentInput = z.infer<typeof createIncidentSchema>;
 export type UpdateIncidentStatusInput = z.infer<typeof updateIncidentStatusSchema>;
 export type CreateIncidentNoteInput = z.infer<typeof createIncidentNoteSchema>;
 export type IncidentQueryInput = z.infer<typeof incidentQuerySchema>;
+export type IncidentStatsQueryInput = z.infer<typeof incidentStatsQuerySchema>;
