@@ -9,6 +9,7 @@ import {
 import mongoose from "mongoose";
 import { AppError } from "../errors/AppError.js";
 import { DependencyModel } from "../models/dependency.model.js";
+import { IncidentModel } from "../models/incident.model.js";
 import {
   ResourceModel,
   type IResource,
@@ -374,6 +375,20 @@ export async function deleteResource(ownerId: string, resourceId: string): Promi
       filter._id,
       "Cannot delete resource while dependencies exist. Remove its dependencies first.",
     );
+
+    const activeSimulation = await IncidentModel.exists({
+      ownerId: new mongoose.Types.ObjectId(filter.ownerId),
+      "simulation.status": "ACTIVE",
+      "simulation.targetResourceId": new mongoose.Types.ObjectId(filter._id),
+    });
+
+    if (activeSimulation) {
+      throw new AppError(
+        "Cannot delete resource while it is the target of an active failure simulation. Recover the simulation first.",
+        409,
+        "RESOURCE_IN_ACTIVE_SIMULATION",
+      );
+    }
 
     const deleted = await ResourceModel.findOneAndDelete(filter).lean();
 

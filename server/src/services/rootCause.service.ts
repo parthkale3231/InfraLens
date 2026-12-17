@@ -41,7 +41,7 @@ export interface IncidentRootCauseResult {
   evidenceLimitations: string[];
 }
 
-async function loadOwnerInfrastructureGraph(
+export async function loadOwnerInfrastructureGraph(
   ownerObjId: mongoose.Types.ObjectId,
 ): Promise<{
   nodes: RootCauseGraphNode[];

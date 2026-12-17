@@ -3,6 +3,7 @@ import {
   createIncidentSchema,
   incidentIdSchema,
   incidentQuerySchema,
+  incidentStatsQuerySchema,
   updateIncidentStatusSchema,
 } from "@infralens/shared";
 import type { Request, Response } from "express";
@@ -38,7 +39,8 @@ export async function listIncidents(req: Request, res: Response): Promise<void> 
 
 export async function getIncidentStats(req: Request, res: Response): Promise<void> {
   const ownerId = getAuthenticatedUserId(req);
-  const stats = await incidentService.getIncidentStats(ownerId);
+  const query = incidentStatsQuerySchema.parse(req.query);
+  const stats = await incidentService.getIncidentStats(ownerId, query);
 
   sendSuccess(res, "Incident statistics retrieved", stats, 200);
 }

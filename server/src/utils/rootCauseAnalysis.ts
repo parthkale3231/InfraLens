@@ -2,6 +2,8 @@ import {
   MAX_ROOT_CAUSE_CANDIDATES,
   ROOT_CAUSE_ANALYSIS_METHOD,
   ROOT_CAUSE_EVIDENCE_SOURCE,
+  ROOT_CAUSE_SIMULATED_EVIDENCE_SOURCE,
+  type CandidateEvidenceOrigin,
   type DependencyRelationship,
   type InvestigationPriority,
   type ResourceEnvironment,
@@ -9,6 +11,7 @@ import {
   type ResourceStatus,
   type ResourceType,
   type RootCauseAnalysisStatus,
+  type RootCauseEvidenceSource,
 } from "@infralens/shared";
 import { buildForwardAdjacencyList, type GraphEdge } from "./dependencyGraph.js";
 import { getInvestigationRecommendations } from "./investigationRecommendations.js";
@@ -36,6 +39,7 @@ export interface RootCauseCandidate {
   environment: ResourceEnvironment;
   region: string;
   status: Extract<ResourceStatus, "CRITICAL" | "WARNING">;
+  evidenceOrigin: CandidateEvidenceOrigin;
   distance: number;
   relationship: DependencyRelationship;
   investigationPriority: InvestigationPriority;
@@ -57,7 +61,7 @@ export interface RootCauseAnalysisResult {
   analysisMethod: typeof ROOT_CAUSE_ANALYSIS_METHOD;
   analysisStatus: RootCauseAnalysisStatus;
   analyzedAt: string;
-  evidenceSource: typeof ROOT_CAUSE_EVIDENCE_SOURCE;
+  evidenceSource: RootCauseEvidenceSource;
   origin: RootCauseGraphNode;
   summary: RootCauseSummary;
   primaryCandidate: RootCauseCandidate | null;
@@ -76,9 +80,15 @@ export interface DiscoveryResult {
   predecessors: Map<string, string>;
 }
 
+export interface SimulatedFailureInjection {
+  targetResourceId: string;
+  simulationId: string;
+}
+
 export interface RootCauseAnalysisOptions {
   maxCandidates?: number;
   analyzedAt?: string;
+  simulatedFailure?: SimulatedFailureInjection;
 }
 
 const STATUS_SEVERITY_RANK: Readonly<Record<"CRITICAL" | "WARNING", number>> = {
@@ -199,10 +209,16 @@ function buildCandidateEvidence(
   candidate: RootCauseGraphNode,
   distance: number,
   dependencyPath: readonly RootCausePathNode[],
+  evidenceOrigin: CandidateEvidenceOrigin,
+  recordedStatus: ResourceStatus,
+  simulationId?: string,
 ): string[] {
-  const evidence: string[] = [
-    `${candidate.name} has a recorded ${candidate.status} health status.`,
-  ];
+  const statusStatement =
+    evidenceOrigin === "SIMULATED_FAILURE"
+      ? `${candidate.name} has a simulated CRITICAL state injected by active failure simulation${simulationId ? ` ${simulationId}` : ""} (recorded health status remains ${recordedStatus}).`
+      : `${candidate.name} has a recorded ${candidate.status} health status.`;
+
+  const evidence: string[] = [statusStatement];
 
   if (distance === 1) {
     evidence.push(`${origin.name} directly depends on ${candidate.name}.`);
@@ -289,6 +305,8 @@ export function evaluateAndRankRootCauseCandidates(
   discovery: DiscoveryResult,
   nodesById: ReadonlyMap<string, RootCauseGraphNode>,
   maxCandidates = MAX_ROOT_CAUSE_CANDIDATES,
+  simulatedFailure?: SimulatedFailureInjection,
+  recordedStatusById?: ReadonlyMap<string, ResourceStatus>,
 ): {
   summary: RootCauseSummary;
   candidates: RootCauseCandidate[];
@@ -302,16 +320,26 @@ export function evaluateAndRankRootCauseCandidates(
     node: RootCauseGraphNode;
     distance: number;
     status: "CRITICAL" | "WARNING";
+    evidenceOrigin: CandidateEvidenceOrigin;
   }> = [];
 
   for (const item of discovery.reachable) {
-    switch (item.node.status) {
+    const isSimulatedTarget = simulatedFailure?.targetResourceId === item.node.id;
+    const effectiveNodeStatus: ResourceStatus = isSimulatedTarget
+      ? "CRITICAL"
+      : item.node.status;
+    const evidenceOrigin: CandidateEvidenceOrigin = isSimulatedTarget
+      ? "SIMULATED_FAILURE"
+      : "RECORDED_HEALTH";
+
+    switch (effectiveNodeStatus) {
       case "CRITICAL":
         criticalDependencies += 1;
         unhealthyItems.push({
-          node: item.node,
+          node: isSimulatedTarget ? { ...item.node, status: "CRITICAL" } : item.node,
           distance: item.distance,
           status: "CRITICAL",
+          evidenceOrigin,
         });
         break;
       case "WARNING":
@@ -320,6 +348,7 @@ export function evaluateAndRankRootCauseCandidates(
           node: item.node,
           distance: item.distance,
           status: "WARNING",
+          evidenceOrigin,
         });
         break;
       case "HEALTHY":
@@ -351,6 +380,7 @@ export function evaluateAndRankRootCauseCandidates(
       discovery.predecessors,
       nodesById,
     );
+    const recordedStatus = recordedStatusById?.get(entry.node.id) ?? entry.node.status;
 
     return {
       resourceId: entry.node.id,
@@ -360,6 +390,7 @@ export function evaluateAndRankRootCauseCandidates(
       environment: entry.node.environment,
       region: entry.node.region,
       status: entry.status,
+      evidenceOrigin: entry.evidenceOrigin,
       distance: entry.distance,
       relationship: entry.distance === 1 ? "DIRECT" : "INDIRECT",
       investigationPriority: entry.status === "CRITICAL" ? "HIGH" : "MEDIUM",
@@ -369,6 +400,9 @@ export function evaluateAndRankRootCauseCandidates(
         entry.node,
         entry.distance,
         dependencyPath,
+        entry.evidenceOrigin,
+        recordedStatus,
+        simulatedFailure?.simulationId,
       ),
       recommendations: getInvestigationRecommendations(entry.node.type),
     };
@@ -388,7 +422,8 @@ export function evaluateAndRankRootCauseCandidates(
 
 /**
  * Performs deterministic rule-based root cause candidate analysis starting from `originId`.
- * Pure TypeScript with zero Express or Mongoose dependencies.
+ * Supports optional in-memory failure simulation injection without altering persisted records
+ * or treating predicted IMPACTED overlays as confirmed unhealthy evidence.
  */
 export function analyzeRootCause(
   originId: string,
@@ -397,37 +432,52 @@ export function analyzeRootCause(
   options: RootCauseAnalysisOptions = {},
 ): RootCauseAnalysisResult {
   const nodesById = new Map<string, RootCauseGraphNode>();
+  const recordedStatusById = new Map<string, ResourceStatus>();
   for (const node of nodes) {
     nodesById.set(node.id, node);
+    recordedStatusById.set(node.id, node.status);
   }
 
-  const origin = nodesById.get(originId);
-  if (!origin) {
+  const rawOrigin = nodesById.get(originId);
+  if (!rawOrigin) {
     throw new Error(`Origin resource "${originId}" does not exist in graph`);
   }
 
+  const simulatedOrigin =
+    options.simulatedFailure?.targetResourceId === rawOrigin.id
+      ? { ...rawOrigin, status: "CRITICAL" as const }
+      : rawOrigin;
+
   const forwardAdjacency = buildForwardAdjacencyList(edges);
-  const discovery = discoverReachableDependencies(nodesById, forwardAdjacency, origin);
+  const discovery = discoverReachableDependencies(
+    nodesById,
+    forwardAdjacency,
+    simulatedOrigin,
+  );
   const { summary, candidates } = evaluateAndRankRootCauseCandidates(
-    origin,
+    simulatedOrigin,
     discovery,
     nodesById,
     options.maxCandidates ?? MAX_ROOT_CAUSE_CANDIDATES,
+    options.simulatedFailure,
+    recordedStatusById,
   );
 
-  const analysisStatus = resolveAnalysisStatus(origin, summary);
-  const evidenceLimitations = buildEvidenceLimitations(origin, summary);
+  const analysisStatus = resolveAnalysisStatus(simulatedOrigin, summary);
+  const evidenceLimitations = buildEvidenceLimitations(simulatedOrigin, summary);
   const originRecommendations =
-    origin.status === "CRITICAL" || origin.status === "WARNING"
-      ? getInvestigationRecommendations(origin.type)
+    simulatedOrigin.status === "CRITICAL" || simulatedOrigin.status === "WARNING"
+      ? getInvestigationRecommendations(simulatedOrigin.type)
       : [];
 
   return {
     analysisMethod: ROOT_CAUSE_ANALYSIS_METHOD,
     analysisStatus,
     analyzedAt: options.analyzedAt ?? new Date().toISOString(),
-    evidenceSource: ROOT_CAUSE_EVIDENCE_SOURCE,
-    origin,
+    evidenceSource: options.simulatedFailure
+      ? ROOT_CAUSE_SIMULATED_EVIDENCE_SOURCE
+      : ROOT_CAUSE_EVIDENCE_SOURCE,
+    origin: simulatedOrigin,
     summary,
     primaryCandidate: candidates[0] ?? null,
     candidates,

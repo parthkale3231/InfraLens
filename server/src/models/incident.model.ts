@@ -7,6 +7,8 @@ import {
   RESOURCE_ENVIRONMENTS,
   RESOURCE_PROVIDERS,
   RESOURCE_TYPES,
+  SIMULATION_STATUSES,
+  SIMULATION_TYPES,
   type ImpactType,
   type IncidentSeverity,
   type IncidentSource,
@@ -15,6 +17,8 @@ import {
   type ResourceEnvironment,
   type ResourceProvider,
   type ResourceType,
+  type SimulationStatus,
+  type SimulationType,
 } from "@infralens/shared";
 import mongoose, { type HydratedDocument, type Model } from "mongoose";
 
@@ -57,6 +61,28 @@ export interface IIncidentTimelineEvent {
   newStatus?: IncidentStatus;
 }
 
+export interface IIncidentSimulation {
+  status: SimulationStatus;
+  type: SimulationType;
+  targetResourceId: mongoose.Types.ObjectId;
+  targetResourceSnapshot: IOriginResourceSnapshot;
+  startedAt: Date;
+  recoveredAt?: Date;
+  durationMs?: number;
+  recoveryNote?: string;
+}
+
+export interface IncidentSimulationDto {
+  status: SimulationStatus;
+  type: SimulationType;
+  targetResourceId: string;
+  targetResourceSnapshot: IOriginResourceSnapshot;
+  startedAt: string;
+  recoveredAt?: string;
+  durationMs?: number;
+  recoveryNote?: string;
+}
+
 export interface IIncident {
   ownerId: mongoose.Types.ObjectId;
   incidentNumber: string;
@@ -65,6 +91,7 @@ export interface IIncident {
   severity: IncidentSeverity;
   status: IncidentStatus;
   source: IncidentSource;
+  simulation?: IIncidentSimulation;
   originResourceId: mongoose.Types.ObjectId;
   originResourceSnapshot: IOriginResourceSnapshot;
   impactSnapshot: IImpactSnapshot;
@@ -136,6 +163,7 @@ export interface IncidentSummaryDto {
   resolvedAt?: string;
   resolutionSummary?: string;
   reopenedCount: number;
+  simulation?: IncidentSimulationDto;
   createdAt: string;
   updatedAt: string;
 }
@@ -148,6 +176,7 @@ export interface IncidentDto {
   severity: IncidentSeverity;
   status: IncidentStatus;
   source: IncidentSource;
+  simulation?: IncidentSimulationDto;
   originResourceId: string;
   originResourceSnapshot: IOriginResourceSnapshot;
   impactSnapshot: ImpactSnapshotDto;
@@ -234,6 +263,54 @@ const incidentTimelineEventSchema = new mongoose.Schema<IIncidentTimelineEvent>(
   { _id: false },
 );
 
+const incidentSimulationSchema = new mongoose.Schema<IIncidentSimulation>(
+  {
+    status: {
+      type: String,
+      enum: SIMULATION_STATUSES,
+      required: true,
+    },
+    type: {
+      type: String,
+      enum: SIMULATION_TYPES,
+      required: true,
+      immutable: true,
+    },
+    targetResourceId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Resource",
+      required: true,
+      immutable: true,
+    },
+    targetResourceSnapshot: {
+      type: originResourceSnapshotSchema,
+      required: true,
+      immutable: true,
+    },
+    startedAt: {
+      type: Date,
+      required: true,
+      immutable: true,
+    },
+    recoveredAt: {
+      type: Date,
+      default: undefined,
+    },
+    durationMs: {
+      type: Number,
+      min: 0,
+      default: undefined,
+    },
+    recoveryNote: {
+      type: String,
+      trim: true,
+      maxlength: 1000,
+      default: undefined,
+    },
+  },
+  { _id: false },
+);
+
 function sanitizeSerializedIncident(
   ret: Record<string, unknown>,
 ): Record<string, unknown> {
@@ -287,6 +364,10 @@ const incidentSchema = new mongoose.Schema<IIncident>(
       default: "MANUAL",
       required: true,
       immutable: true,
+    },
+    simulation: {
+      type: incidentSimulationSchema,
+      default: undefined,
     },
     originResourceId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -372,6 +453,27 @@ incidentSchema.index({ ownerId: 1, severity: 1, createdAt: -1 });
 
 // Supports owner-scoped origin resource history queries.
 incidentSchema.index({ ownerId: 1, originResourceId: 1, createdAt: -1 });
+
+// Supports source-filtered incident listing & analytics (MANUAL vs SIMULATION).
+incidentSchema.index({ ownerId: 1, source: 1, createdAt: -1, _id: -1 });
+
+// Supports simulation history pagination & status filtering.
+incidentSchema.index({
+  ownerId: 1,
+  "simulation.status": 1,
+  "simulation.startedAt": -1,
+  _id: -1,
+});
+
+// Enforces at most one ACTIVE simulation per owner atomically at the DB layer.
+incidentSchema.index(
+  { ownerId: 1 },
+  {
+    unique: true,
+    name: "unique_active_simulation_per_owner",
+    partialFilterExpression: { "simulation.status": "ACTIVE" },
+  },
+);
 
 export const IncidentModel: Model<IIncident> =
   (mongoose.models["Incident"] as Model<IIncident> | undefined) ??
