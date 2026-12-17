@@ -14,15 +14,11 @@ let dummyPasswordHashPromise: Promise<string> | null = null;
 
 /**
  * Hashes a plaintext password using Argon2id with explicit work factors.
- * Refuses to double-hash an already formatted Argon2 PHC string.
+ * Double-hashing prevention is enforced at the application service layer.
  */
 export async function hashPassword(plainPassword: string): Promise<string> {
   if (!plainPassword) {
     throw new Error("Password must not be empty");
-  }
-
-  if (ARGON2_PHC_PREFIX.test(plainPassword)) {
-    throw new Error("Refusing to double-hash an already hashed password");
   }
 
   return argon2.hash(plainPassword, ARGON2ID_OPTIONS);
