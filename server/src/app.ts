@@ -5,6 +5,7 @@ import { pinoHttp } from "pino-http";
 import { logger } from "./config/logger.js";
 import { env } from "./config/env.js";
 import cookieParser from "cookie-parser";
+import authRouter from "./routes/auth.routes.js";
 import healthRouter from "./routes/health.routes.js";
 import { notFoundMiddleware } from "./middlewares/notFound.middleware.js";
 import { errorMiddleware } from "./middlewares/error.middleware.js";
@@ -44,6 +45,7 @@ app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
 app.use("/api/v1/health", healthRouter);
+app.use("/api/v1/auth", authRouter);
 
 app.use(notFoundMiddleware);
 app.use(errorMiddleware);
