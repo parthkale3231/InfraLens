@@ -13,6 +13,7 @@ export default defineConfig({
       MONGODB_URI: "mongodb://127.0.0.1:27017/infralens_test",
       MONGODB_DB_NAME: "infralens_test",
       LOG_LEVEL: "fatal",
+      SHUTDOWN_TIMEOUT_MS: "10000",
     },
   },
 });

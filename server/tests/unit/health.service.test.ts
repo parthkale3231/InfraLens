@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_DATABASE_PING_TIMEOUT_MS } from "../../src/config/database.js";
 import { evaluateReadiness } from "../../src/services/health.service.js";
+import { bindShutdownStateChecker } from "../../src/services/lifecycle.service.js";
 
 interface MockDbHandle {
   command: (
@@ -29,6 +30,7 @@ function restoreMongooseConnection(): void {
 
 describe("health.service evaluateReadiness", () => {
   afterEach(() => {
+    bindShutdownStateChecker(() => false);
     restoreMongooseConnection();
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -247,6 +249,76 @@ describe("health.service evaluateReadiness", () => {
     const result = await evaluateReadiness({ isShuttingDown: () => true });
 
     expect(command).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      ready: false,
+      status: "NOT_READY",
+      checks: {
+        database: "DOWN",
+      },
+    });
+  });
+
+  it("does not stack new driver pings while a timed-out ping is still unsettled, and recovers once settled", async () => {
+    vi.useFakeTimers();
+
+    let settleFirstPing: ((value: Record<string, unknown>) => void) | undefined;
+    const command = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Record<string, unknown>>((resolve) => {
+            settleFirstPing = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({ ok: 1 });
+    mockMongooseConnection(1, { command });
+
+    const firstProbe = evaluateReadiness();
+    await vi.advanceTimersByTimeAsync(DEFAULT_DATABASE_PING_TIMEOUT_MS);
+    expect(await firstProbe).toEqual({
+      ready: false,
+      status: "NOT_READY",
+      checks: { database: "DOWN" },
+    });
+
+    // While first driver ping is still unresolved, second call must not launch another command.
+    const blockedProbe = await evaluateReadiness();
+    expect(blockedProbe.ready).toBe(false);
+    expect(command).toHaveBeenCalledTimes(1);
+
+    // Once the stuck driver promise settles, subsequent probes recover cleanly.
+    settleFirstPing?.({ ok: 1 });
+    await vi.advanceTimersByTimeAsync(0);
+
+    const recoveredProbe = await evaluateReadiness();
+    expect(command).toHaveBeenCalledTimes(2);
+    expect(recoveredProbe).toEqual({
+      ready: true,
+      status: "READY",
+      checks: { database: "UP" },
+    });
+  });
+
+  it("returns NOT_READY if shutdown starts while a ping is already in flight", async () => {
+    let shuttingDown = false;
+    bindShutdownStateChecker(() => shuttingDown);
+
+    let resolvePing: ((value: Record<string, unknown>) => void) | undefined;
+    const command = vi.fn(
+      () =>
+        new Promise<Record<string, unknown>>((resolve) => {
+          resolvePing = resolve;
+        }),
+    );
+    mockMongooseConnection(1, { command });
+
+    const probePromise = evaluateReadiness();
+    await Promise.resolve();
+
+    shuttingDown = true;
+    resolvePing?.({ ok: 1 });
+
+    const result = await probePromise;
     expect(result).toEqual({
       ready: false,
       status: "NOT_READY",
