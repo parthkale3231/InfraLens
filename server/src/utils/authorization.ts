@@ -44,8 +44,8 @@ export function buildOwnedResourceFilter(
   }
 
   return {
-    _id: resourceId,
-    ownerId,
+    _id: resourceId.trim().toLowerCase(),
+    ownerId: ownerId.trim().toLowerCase(),
   };
 }
 
@@ -65,6 +65,6 @@ export function buildOwnedScopeFilter<
 
   return {
     ...(filter ?? ({} as Omit<TFilter, "ownerId">)),
-    ownerId,
+    ownerId: ownerId.trim().toLowerCase(),
   };
 }

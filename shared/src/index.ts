@@ -1,7 +1,3 @@
-import { z } from "zod";
-
-export const resourceStatusSchema = z.enum(["HEALTHY", "WARNING", "CRITICAL", "UNKNOWN"]);
-
-export type ResourceStatus = z.infer<typeof resourceStatusSchema>;
-
 export * from "./schemas/auth.schema.js";
+export * from "./schemas/dependency.schema.js";
+export * from "./schemas/resource.schema.js";
