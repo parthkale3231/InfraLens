@@ -1,9 +1,9 @@
 import { loginSchema, registerSchema } from "@infralens/shared";
 import type { Request, Response } from "express";
 import { env } from "../config/env.js";
-import { AppError } from "../errors/AppError.js";
 import { loginUser, logoutUser, registerUser } from "../services/auth.service.js";
 import { sendSuccess } from "../utils/apiResponse.js";
+import { getAuthenticatedUser } from "../utils/authorization.js";
 import { clearAuthCookie, setAuthCookie } from "../utils/cookie.js";
 
 function extractOptionalAuthCookie(req: Request): string | undefined {
@@ -45,10 +45,6 @@ export async function logout(req: Request, res: Response): Promise<void> {
 
 export function getCurrentUser(req: Request, res: Response): void {
   res.setHeader("Cache-Control", "no-store");
-
-  if (!req.user) {
-    throw new AppError("Authentication required", 401, "UNAUTHORIZED");
-  }
-
-  sendSuccess(res, "Current user retrieved", { user: req.user }, 200);
+  const user = getAuthenticatedUser(req);
+  sendSuccess(res, "Current user retrieved", { user }, 200);
 }
