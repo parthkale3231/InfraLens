@@ -3,7 +3,7 @@ import cookieParser from "cookie-parser";
 import jwt from "jsonwebtoken";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import app from "../../src/app.js";
 import {
   connectDatabase,
@@ -210,6 +210,62 @@ describe("Authentication API integration", () => {
       expect(caseDup.status).toBe(409);
       expect(caseDup.body.code).toBe("EMAIL_ALREADY_EXISTS");
     });
+
+    it("handles simultaneous duplicate registration races cleanly via unique index", async () => {
+      const payload = {
+        name: "Race User",
+        email: "race.condition@example.com",
+        password: VALID_PASSWORD,
+      };
+
+      const [first, second] = await Promise.all([
+        request(app)
+          .post("/api/v1/auth/register")
+          .set("X-Requested-With", "XMLHttpRequest")
+          .send(payload),
+        request(app)
+          .post("/api/v1/auth/register")
+          .set("X-Requested-With", "XMLHttpRequest")
+          .send(payload),
+      ]);
+
+      const statuses = [first.status, second.status].sort((a, b) => a - b);
+      expect(statuses).toEqual([201, 409]);
+
+      const failedResponse = first.status === 409 ? first : second;
+      expect(failedResponse.body.code).toBe("EMAIL_ALREADY_EXISTS");
+      expect(
+        await UserModel.countDocuments({ email: "race.condition@example.com" }),
+      ).toBe(1);
+    });
+
+    it("handles simultaneous duplicate registration races cleanly via unique index", async () => {
+      const payload = {
+        name: "Race User",
+        email: "race.condition@example.com",
+        password: VALID_PASSWORD,
+      };
+
+      const [first, second] = await Promise.all([
+        request(app)
+          .post("/api/v1/auth/register")
+          .set("X-Requested-With", "XMLHttpRequest")
+          .send(payload),
+        request(app)
+          .post("/api/v1/auth/register")
+          .set("X-Requested-With", "XMLHttpRequest")
+          .send(payload),
+      ]);
+
+      const statuses = [first.status, second.status].sort((a, b) => a - b);
+      expect(statuses).toEqual([201, 409]);
+
+      const failedResponse = first.status === 409 ? first : second;
+      expect(failedResponse.body.code).toBe("EMAIL_ALREADY_EXISTS");
+      expect(
+        await UserModel.countDocuments({ email: "race.condition@example.com" }),
+      ).toBe(1);
+    });
   });
 
   describe("POST /api/v1/auth/login", () => {
@@ -402,6 +458,67 @@ describe("Authentication API integration", () => {
 
       expect(response.status).toBe(503);
       expect(response.body.code).toBe("SERVICE_UNAVAILABLE");
+
+      // Reconnecting restores normal authentication behavior cleanly.
+      await connectDatabase({ uri: mongoUri, dbName: AUTH_TEST_DB_NAME });
+      const recovered = await request(app)
+        .get("/api/v1/auth/me")
+        .set("Cookie", cookiePair);
+      expect(recovered.status).toBe(200);
+    });
+
+    it("returns HTTP 500 rather than 401 when UserModel query fails mid-request", async () => {
+      const registerResponse = await request(app)
+        .post("/api/v1/auth/register")
+        .set("X-Requested-With", "XMLHttpRequest")
+        .send({
+          name: "Query Error User",
+          email: "queryerr@example.com",
+          password: VALID_PASSWORD,
+        });
+      const cookiePair = extractSessionCookie(registerResponse).split(";")[0] ?? "";
+
+      const findByIdSpy = vi.spyOn(UserModel, "findById").mockImplementationOnce((() => ({
+        select: () => ({
+          lean: () => Promise.reject(new Error("Simulated Mongo read failure")),
+        }),
+      })) as unknown as typeof UserModel.findById);
+
+      const response = await request(app)
+        .get("/api/v1/auth/me")
+        .set("Cookie", cookiePair);
+
+      expect(findByIdSpy).toHaveBeenCalledTimes(1);
+      expect(response.status).toBe(500);
+      expect(response.body.code).toBe("INTERNAL_SERVER_ERROR");
+      expect(JSON.stringify(response.body)).not.toContain("Simulated Mongo read failure");
+    });
+
+    it("rejects sessions for deactivated or deleted accounts", async () => {
+      const regA = await request(app)
+        .post("/api/v1/auth/register")
+        .set("X-Requested-With", "XMLHttpRequest")
+        .send({
+          name: "Deactivate Target",
+          email: "deactivate@example.com",
+          password: VALID_PASSWORD,
+        });
+      const cookieA = extractSessionCookie(regA).split(";")[0] ?? "";
+      const userAId = regA.body.data.user.id as string;
+
+      await UserModel.updateOne({ _id: userAId }, { $set: { isActive: false } });
+      const inactiveResponse = await request(app)
+        .get("/api/v1/auth/me")
+        .set("Cookie", cookieA);
+      expect(inactiveResponse.status).toBe(401);
+      expect(inactiveResponse.body.code).toBe("UNAUTHORIZED");
+
+      await UserModel.deleteOne({ _id: userAId });
+      const deletedResponse = await request(app)
+        .get("/api/v1/auth/me")
+        .set("Cookie", cookieA);
+      expect(deletedResponse.status).toBe(401);
+      expect(deletedResponse.body.code).toBe("UNAUTHORIZED");
     });
   });
 
@@ -499,6 +616,175 @@ describe("Authentication API integration", () => {
 
       expect(response.status).toBe(503);
       expect(response.body.code).toBe("SERVICE_UNAVAILABLE");
+    });
+
+    it("does not clear cookie or return 200 when database revocation update fails", async () => {
+      const registerResponse = await request(app)
+        .post("/api/v1/auth/register")
+        .set("X-Requested-With", "XMLHttpRequest")
+        .send({
+          name: "Update Fail User",
+          email: "updatefail@example.com",
+          password: VALID_PASSWORD,
+        });
+      const cookiePair = extractSessionCookie(registerResponse).split(";")[0] ?? "";
+
+      vi.spyOn(UserModel, "updateOne").mockRejectedValueOnce(
+        new Error("Simulated Mongo write error"),
+      );
+
+      const response = await request(app)
+        .post("/api/v1/auth/logout")
+        .set("X-Requested-With", "XMLHttpRequest")
+        .set("Cookie", cookiePair);
+
+      expect(response.status).toBe(500);
+      expect(response.body.code).toBe("INTERNAL_SERVER_ERROR");
+      expect(getSetCookieHeaders(response)).toEqual([]);
+    });
+  });
+
+  describe("Multi-user session isolation, multi-session logout, and serialization", () => {
+    it("isolates User A and User B sessions across independent Supertest agents", async () => {
+      const agentA = request.agent(app);
+      const agentB = request.agent(app);
+
+      const regA = await agentA
+        .post("/api/v1/auth/register")
+        .set("X-Requested-With", "XMLHttpRequest")
+        .send({
+          name: "User Alpha",
+          email: "alpha@example.com",
+          password: VALID_PASSWORD,
+        });
+      const regB = await agentB
+        .post("/api/v1/auth/register")
+        .set("X-Requested-With", "XMLHttpRequest")
+        .send({
+          name: "User Beta",
+          email: "beta@example.com",
+          password: VALID_PASSWORD,
+        });
+
+      expect(regA.status).toBe(201);
+      expect(regB.status).toBe(201);
+
+      const meA = await agentA.get("/api/v1/auth/me");
+      const meB = await agentB.get("/api/v1/auth/me");
+      expect(meA.status).toBe(200);
+      expect(meA.body.data.user.email).toBe("alpha@example.com");
+      expect(meB.status).toBe(200);
+      expect(meB.body.data.user.email).toBe("beta@example.com");
+
+      // User A logout invalidates User A but leaves User B unaffected.
+      const logoutA = await agentA
+        .post("/api/v1/auth/logout")
+        .set("X-Requested-With", "XMLHttpRequest");
+      expect(logoutA.status).toBe(200);
+
+      expect((await agentA.get("/api/v1/auth/me")).status).toBe(401);
+      const meBAfter = await agentB.get("/api/v1/auth/me");
+      expect(meBAfter.status).toBe(200);
+      expect(meBAfter.body.data.user.email).toBe("beta@example.com");
+
+      // User A account deactivation does not impact User B.
+      await UserModel.updateOne(
+        { email: "alpha@example.com" },
+        { $set: { isActive: false } },
+      );
+      expect((await agentB.get("/api/v1/auth/me")).status).toBe(200);
+    });
+
+    it("invalidates all active sessions of the same account upon logout via tokenVersion", async () => {
+      const sessionOne = request.agent(app);
+      const sessionTwo = request.agent(app);
+
+      await sessionOne
+        .post("/api/v1/auth/register")
+        .set("X-Requested-With", "XMLHttpRequest")
+        .send({
+          name: "Multi Device",
+          email: "multi@example.com",
+          password: VALID_PASSWORD,
+        });
+
+      const loginTwo = await sessionTwo
+        .post("/api/v1/auth/login")
+        .set("X-Requested-With", "XMLHttpRequest")
+        .send({
+          email: "multi@example.com",
+          password: VALID_PASSWORD,
+        });
+      expect(loginTwo.status).toBe(200);
+
+      expect((await sessionOne.get("/api/v1/auth/me")).status).toBe(200);
+      expect((await sessionTwo.get("/api/v1/auth/me")).status).toBe(200);
+
+      const logoutOne = await sessionOne
+        .post("/api/v1/auth/logout")
+        .set("X-Requested-With", "XMLHttpRequest");
+      expect(logoutOne.status).toBe(200);
+
+      expect((await sessionOne.get("/api/v1/auth/me")).status).toBe(401);
+      expect((await sessionTwo.get("/api/v1/auth/me")).status).toBe(401);
+    });
+
+    it("strips passwordHash, tokenVersion, and __v from Mongoose JSON/Object serialization and sets no-store on auth errors", async () => {
+      const registerResponse = await request(app)
+        .post("/api/v1/auth/register")
+        .set("X-Requested-With", "XMLHttpRequest")
+        .send({
+          name: "Serialize Check",
+          email: "serialize@example.com",
+          password: VALID_PASSWORD,
+        });
+
+      const doc = await UserModel.findById(registerResponse.body.data.user.id).select(
+        "+passwordHash",
+      );
+      expect(doc).not.toBeNull();
+
+      const jsonObj = doc?.toJSON() as unknown as Record<string, unknown>;
+      const plainObj = doc?.toObject() as unknown as Record<string, unknown>;
+      for (const obj of [jsonObj, plainObj]) {
+        expect("passwordHash" in obj).toBe(false);
+        expect("tokenVersion" in obj).toBe(false);
+        expect("__v" in obj).toBe(false);
+      }
+
+      const unauthorizedResponse = await request(app).get("/api/v1/auth/me");
+      expect(unauthorizedResponse.status).toBe(401);
+      expect(unauthorizedResponse.headers["cache-control"]).toBe("no-store");
+    });
+
+    it("returns HTTP 400 and HTTP 413 with Cache-Control: no-store for malformed JSON and oversized auth payloads", async () => {
+      const malformedJsonResponse = await request(app)
+        .post("/api/v1/auth/login")
+        .set("Origin", env.CLIENT_URL)
+        .set("X-Requested-With", "XMLHttpRequest")
+        .set("Content-Type", "application/json")
+        .send("{invalid-json");
+
+      expect(malformedJsonResponse.status).toBe(400);
+      expect(malformedJsonResponse.body.code).toBe("INVALID_JSON");
+      expect(malformedJsonResponse.headers["cache-control"]).toBe("no-store");
+
+      const oversizedPayload = JSON.stringify({
+        name: "Oversized User",
+        email: "oversized@example.com",
+        password: "a".repeat(1_100_000),
+      });
+
+      const oversizedResponse = await request(app)
+        .post("/api/v1/auth/register")
+        .set("Origin", env.CLIENT_URL)
+        .set("X-Requested-With", "XMLHttpRequest")
+        .set("Content-Type", "application/json")
+        .send(oversizedPayload);
+
+      expect(oversizedResponse.status).toBe(413);
+      expect(oversizedResponse.body.code).toBe("PAYLOAD_TOO_LARGE");
+      expect(oversizedResponse.headers["cache-control"]).toBe("no-store");
     });
   });
 

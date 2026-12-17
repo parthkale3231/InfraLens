@@ -28,15 +28,15 @@ describe("password utilities", () => {
     expect(await verifyPassword(secondHash, plaintext)).toBe(true);
   });
 
-  it("rejects double hashing and safely handles malformed hashes", async () => {
-    const hash = await hashPassword("ValidPassphrase12345!");
+  it("hashes passwords resembling encoded Argon2 prefixes and safely handles malformed hashes", async () => {
+    const hashLikePassword = "$argon2id$v=19$m=19456,t=2,p=1$UserPassphrase!";
+    const derivedHash = await hashPassword(hashLikePassword);
 
-    await expect(hashPassword(hash)).rejects.toThrow(
-      "Refusing to double-hash an already hashed password",
-    );
+    expect(derivedHash).not.toBe(hashLikePassword);
+    expect(await verifyPassword(derivedHash, hashLikePassword)).toBe(true);
     expect(await verifyPassword("not-an-argon2-hash", "ValidPassphrase12345!")).toBe(
       false,
     );
-    expect(await verifyPassword(hash, "")).toBe(false);
+    expect(await verifyPassword(derivedHash, "")).toBe(false);
   });
 });
