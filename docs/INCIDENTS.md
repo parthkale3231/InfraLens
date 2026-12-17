@@ -188,11 +188,11 @@ Response (`201 Created`): Standardized `{ success: true, message, data: { incide
 
 ### List Incidents — `GET /api/v1/incidents`
 
-Supports query parameters: `page`, `limit`, `search` (title or `incidentNumber`, regex-escaped), `severity`, `status`, `originResourceId`, and `sortOrder` (`asc` | `desc`, defaulting to `desc`).
+Supports query parameters: `page`, `limit`, `search` (title or `incidentNumber`, regex-escaped), `severity`, `status`, `source` (`MANUAL` | `SIMULATION`), `originResourceId`, and `sortOrder` (`asc` | `desc`, defaulting to `desc`).
 
 ### Incident Analytics — `GET /api/v1/incidents/stats`
 
-Registered before `/:id`. Returns owner-scoped counts, severity breakdown, and MTTR.
+Registered before `/:id`. Returns owner-scoped counts, severity breakdown, and MTTR. Defaults to `source=MANUAL` so simulation practice incidents are excluded from operational MTTR unless `?source=SIMULATION` is supplied.
 
 ### Get Incident Details — `GET /api/v1/incidents/:id`
 

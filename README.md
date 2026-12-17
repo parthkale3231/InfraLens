@@ -47,16 +47,17 @@ Create server/.env using server/.env.example.
 npm run dev
 ```
 
-| Service       | URL                                       |
-| ------------- | ----------------------------------------- |
-| Frontend      | http://localhost:5173                     |
-| Backend       | http://localhost:5000                     |
-| Health API    | http://localhost:5000/api/v1/health       |
-| Liveness      | http://localhost:5000/api/v1/health/live  |
-| Readiness     | http://localhost:5000/api/v1/health/ready |
-| Auth API      | http://localhost:5000/api/v1/auth         |
-| Resources API | http://localhost:5000/api/v1/resources    |
-| Incidents API | http://localhost:5000/api/v1/incidents    |
+| Service         | URL                                       |
+| --------------- | ----------------------------------------- |
+| Frontend        | http://localhost:5173                     |
+| Backend         | http://localhost:5000                     |
+| Health API      | http://localhost:5000/api/v1/health       |
+| Liveness        | http://localhost:5000/api/v1/health/live  |
+| Readiness       | http://localhost:5000/api/v1/health/ready |
+| Auth API        | http://localhost:5000/api/v1/auth         |
+| Resources API   | http://localhost:5000/api/v1/resources    |
+| Incidents API   | http://localhost:5000/api/v1/incidents    |
+| Simulations API | http://localhost:5000/api/v1/simulations  |
 
 ### Available Commands
 
@@ -76,6 +77,7 @@ npm run dev
 - [Dependency Mapping & Failure Impact](docs/DEPENDENCIES.md)
 - [Incident Management & Lifecycle](docs/INCIDENTS.md)
 - [Root Cause Analysis (RootLens)](docs/ROOT_CAUSE_ANALYSIS.md)
+- [Failure Simulation & Recovery](docs/SIMULATIONS.md)
 - [Authentication & Session Architecture](docs/AUTHENTICATION.md)
 - [Authorization & Ownership Architecture](docs/AUTHORIZATION.md)
 - [Health Checks](docs/HEALTH_CHECKS.md)
