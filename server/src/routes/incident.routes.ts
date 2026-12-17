@@ -8,6 +8,7 @@ import {
   listIncidents,
   updateIncidentStatus,
 } from "../controllers/incident.controller.js";
+import { getIncidentRootCause } from "../controllers/rootCause.controller.js";
 import { requireAuth } from "../middlewares/auth.middleware.js";
 import {
   csrfProtection,
@@ -37,5 +38,6 @@ incidentRouter.post(
   addInvestigationNote,
 );
 incidentRouter.get("/:id/timeline", getIncidentTimeline);
+incidentRouter.get("/:id/root-cause", getIncidentRootCause);
 
 export default incidentRouter;
