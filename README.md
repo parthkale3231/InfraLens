@@ -1,3 +1,74 @@
 # InfraLens
 
 A cloud infrastructure management and incident investigation platform featuring interactive dependency mapping, automated root cause analysis and failure impact assessment using the MERN stack.
+
+## Technology Stack
+
+| Layer        | Technology              |
+| ------------ | ----------------------- |
+| Frontend     | React, Vite, TypeScript |
+| Backend      | Node.js, Express.js     |
+| Database     | MongoDB, Mongoose       |
+| Validation   | Zod                     |
+| Code Quality | ESLint, Prettier        |
+| CI           | GitHub Actions          |
+
+## Project Structure
+
+- client/ — React frontend
+- server/ — Express REST API
+- shared/ — Shared schemas and TypeScript types
+- docs/ — Engineering documentation
+- .github/ — Workflows and repository templates
+
+## Local Development
+
+### Prerequisites
+
+- Node.js 24
+- npm 10 or higher
+- Git
+
+### Installation
+
+```bash
+git clone https://github.com/parthkale3231/InfraLens.git
+cd InfraLens
+npm ci
+```
+
+### Environment Configuration
+
+Create server/.env using server/.env.example.
+
+### Start Development Servers
+
+```bash
+npm run dev
+```
+
+| Service    | URL                                 |
+| ---------- | ----------------------------------- |
+| Frontend   | http://localhost:5173               |
+| Backend    | http://localhost:5000               |
+| Health API | http://localhost:5000/api/v1/health |
+
+### Available Commands
+
+| Command           | Purpose                   |
+| ----------------- | ------------------------- |
+| npm run dev       | Start development servers |
+| npm run build     | Build all workspaces      |
+| npm run lint      | Run ESLint                |
+| npm run typecheck | Validate TypeScript       |
+| npm run format    | Format source files       |
+| npm run verify    | Run quality checks        |
+
+## Development Status
+
+Initial application architecture and development
+environment are under active development.
+
+## AI-Assisted Development
+
+See [AI Development Documentation](docs/AI_DEVELOPMENT.md).
