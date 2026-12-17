@@ -47,22 +47,32 @@ Create server/.env using server/.env.example.
 npm run dev
 ```
 
-| Service    | URL                                 |
-| ---------- | ----------------------------------- |
-| Frontend   | http://localhost:5173               |
-| Backend    | http://localhost:5000               |
-| Health API | http://localhost:5000/api/v1/health |
+| Service    | URL                                       |
+| ---------- | ----------------------------------------- |
+| Frontend   | http://localhost:5173                     |
+| Backend    | http://localhost:5000                     |
+| Health API | http://localhost:5000/api/v1/health       |
+| Liveness   | http://localhost:5000/api/v1/health/live  |
+| Readiness  | http://localhost:5000/api/v1/health/ready |
 
 ### Available Commands
 
-| Command           | Purpose                   |
-| ----------------- | ------------------------- |
-| npm run dev       | Start development servers |
-| npm run build     | Build all workspaces      |
-| npm run lint      | Run ESLint                |
-| npm run typecheck | Validate TypeScript       |
-| npm run format    | Format source files       |
-| npm run verify    | Run quality checks        |
+| Command           | Purpose                                      |
+| ----------------- | -------------------------------------------- |
+| npm run dev       | Start development servers                    |
+| npm run build     | Build all workspaces                         |
+| npm run lint      | Run ESLint                                   |
+| npm run typecheck | Validate TypeScript                          |
+| npm test          | Run automated backend tests                  |
+| npm run format    | Format source files                          |
+| npm run verify    | Run typecheck, lint, format, test, and build |
+
+## Documentation
+
+- [Health Checks](docs/HEALTH_CHECKS.md)
+- [Graceful Shutdown & Lifecycle](docs/GRACEFUL_SHUTDOWN.md)
+- [Testing & CI Verification](docs/TESTING.md)
+- [Troubleshooting](docs/TROUBLESHOOTING.md)
 
 ## Development Status
 

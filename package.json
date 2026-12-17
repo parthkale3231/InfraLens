@@ -17,9 +17,10 @@
     "build": "npm run build -w shared && npm run build -w server && npm run build -w client",
     "typecheck": "npm run typecheck -w shared && npm run typecheck -w server && npm run typecheck -w client",
     "lint": "npm run lint --workspaces",
+    "test": "npm run test -w server",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "verify": "npm run typecheck && npm run lint && npm run format:check && npm run build"
+    "verify": "npm run typecheck && npm run lint && npm run format:check && npm run test && npm run build"
   },
   "engines": {
     "node": ">=22.14.0",
