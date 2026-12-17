@@ -1,4 +1,5 @@
 import {
+  createDependencySchema,
   createResourceSchema,
   formatCentsToUsd,
   parseUsdToCents,
@@ -149,6 +150,19 @@ describe("resource shared Zod validation and USD cost utilities", () => {
     ).toBe(false);
 
     expect(resourceIdSchema.safeParse("65f1a2b3c4d5e6f7a8b9c0d1").success).toBe(true);
+    expect(resourceIdSchema.parse("65F1A2B3C4D5E6F7A8B9C0D1")).toBe(
+      "65f1a2b3c4d5e6f7a8b9c0d1",
+    );
+    expect(resourceIdSchema.parse("65f1A2b3C4d5E6f7a8B9c0D1")).toBe(
+      "65f1a2b3c4d5e6f7a8b9c0d1",
+    );
+    expect(
+      createDependencySchema.parse({ dependencyId: "65F1A2B3C4D5E6F7A8B9C0D2" }),
+    ).toEqual({
+      dependencyId: "65f1a2b3c4d5e6f7a8b9c0d2",
+    });
+
     expect(resourceIdSchema.safeParse("bad-id").success).toBe(false);
+    expect(resourceIdSchema.safeParse("65F1A2B3C4D5E6F7A8B9C0D1!").success).toBe(false);
   });
 });

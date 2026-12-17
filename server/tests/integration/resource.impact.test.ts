@@ -116,7 +116,9 @@ describe("Failure impact analysis API integration (GET /api/v1/resources/:id/imp
     await link(paymentsId, ordersDbId);
     await link(catalogId, cacheId);
 
-    const impact = await userA.get(`/api/v1/resources/${ordersDbId}/impact`);
+    const impact = await userA.get(
+      `/api/v1/resources/${ordersDbId.toUpperCase()}/impact`,
+    );
 
     expect(impact.status).toBe(200);
     expect(impact.body).toMatchObject({

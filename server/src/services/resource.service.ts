@@ -318,8 +318,8 @@ export async function updateResource(
 
       if (input.environment !== existing.environment) {
         await assertResourceHasNoDependencies(
-          ownerId,
-          resourceId,
+          filter.ownerId,
+          filter._id,
           "Cannot change resource environment while dependencies exist",
         );
       }
@@ -354,7 +354,7 @@ export async function updateResource(
   };
 
   if (input.environment !== undefined) {
-    return withOwnerLock(ownerId, applyUpdate);
+    return withOwnerLock(filter.ownerId, applyUpdate);
   }
 
   return applyUpdate();
@@ -363,15 +363,15 @@ export async function updateResource(
 export async function deleteResource(ownerId: string, resourceId: string): Promise<void> {
   const filter = buildOwnedResourceFilter(resourceId, ownerId);
 
-  await withOwnerLock(ownerId, async () => {
+  await withOwnerLock(filter.ownerId, async () => {
     const existing = await ResourceModel.findOne(filter).select("_id").lean();
     if (!existing) {
       throw new AppError("Infrastructure resource not found", 404, "RESOURCE_NOT_FOUND");
     }
 
     await assertResourceHasNoDependencies(
-      ownerId,
-      resourceId,
+      filter.ownerId,
+      filter._id,
       "Cannot delete resource while dependencies exist. Remove its dependencies first.",
     );
 

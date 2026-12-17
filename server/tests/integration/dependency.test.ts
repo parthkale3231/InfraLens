@@ -9,6 +9,7 @@ import {
   isDatabaseConnected,
 } from "../../src/config/database.js";
 import { env } from "../../src/config/env.js";
+import { logger } from "../../src/config/logger.js";
 import { DependencyModel } from "../../src/models/dependency.model.js";
 import { ResourceModel } from "../../src/models/resource.model.js";
 import { UserModel } from "../../src/models/user.model.js";
@@ -292,6 +293,45 @@ describe("Infrastructure dependencies API integration", () => {
         .send({ dependencyId: "65f1a2b3c4d5e6f7a8b9c0d1" });
       expect(missingTarget.status).toBe(404);
       expect(missingTarget.body.code).toBe("RESOURCE_NOT_FOUND");
+    });
+
+    it("normalizes uppercase and mixed-case ObjectIds across dependency endpoints and self-dependency checks", async () => {
+      const userA = await registerAgent("Case Owner", "caseid@example.com");
+
+      const aId = await createResource(userA, { name: "case-a" });
+      const bId = await createResource(userA, { name: "case-b" });
+
+      // Differently cased versions of the same ObjectId must still trigger SELF_DEPENDENCY.
+      const mixedSelf = await userA
+        .post(`/api/v1/resources/${aId.toUpperCase()}/dependencies`)
+        .set("X-Requested-With", "XMLHttpRequest")
+        .send({ dependencyId: aId.toLowerCase() });
+      expect(mixedSelf.status).toBe(400);
+      expect(mixedSelf.body.code).toBe("SELF_DEPENDENCY");
+
+      // Uppercase source and target IDs succeed and normalize to canonical lowercase.
+      const upperCreate = await userA
+        .post(`/api/v1/resources/${aId.toUpperCase()}/dependencies`)
+        .set("X-Requested-With", "XMLHttpRequest")
+        .send({ dependencyId: bId.toUpperCase() });
+      expect(upperCreate.status).toBe(201);
+      expect(upperCreate.body.data.dependency).toMatchObject({
+        sourceResourceId: aId.toLowerCase(),
+        targetResourceId: bId.toLowerCase(),
+      });
+
+      const mixedGet = await userA.get(
+        `/api/v1/resources/${aId.toUpperCase()}/dependencies`,
+      );
+      expect(mixedGet.status).toBe(200);
+      expect(mixedGet.body.data.dependencyCount).toBe(1);
+
+      const upperDelete = await userA
+        .delete(
+          `/api/v1/resources/${aId.toUpperCase()}/dependencies/${bId.toUpperCase()}`,
+        )
+        .set("X-Requested-With", "XMLHttpRequest");
+      expect(upperDelete.status).toBe(200);
     });
 
     it("rejects duplicate and circular dependencies", async () => {
@@ -633,6 +673,152 @@ describe("Infrastructure dependencies API integration", () => {
           targetResourceId: cId,
         }),
       ).toBe(0);
+    });
+
+    it("rolls back newly inserted edge on post-insert resource or dependency query failure without harming existing edges or lock release", async () => {
+      const userA = await registerAgent("Query Fail", "qfail@example.com");
+      const aId = await createResource(userA, { name: "qf-a" });
+      const bId = await createResource(userA, { name: "qf-b" });
+      const cId = await createResource(userA, { name: "qf-c" });
+      const dId = await createResource(userA, { name: "qf-d" });
+
+      // Pre-existing valid edge A -> B must remain untouched across failures.
+      expect(
+        (
+          await userA
+            .post(`/api/v1/resources/${aId}/dependencies`)
+            .set("X-Requested-With", "XMLHttpRequest")
+            .send({ dependencyId: bId })
+        ).status,
+      ).toBe(201);
+
+      // 1. Post-insert ResourceModel.find failure rolls back B -> C.
+      const originalResourceFind = ResourceModel.find.bind(ResourceModel);
+      let resFindCalls = 0;
+      const resFindSpy = vi.spyOn(ResourceModel, "find").mockImplementation(((
+        ...args: Parameters<typeof originalResourceFind>
+      ) => {
+        resFindCalls += 1;
+        if (resFindCalls === 2) {
+          return {
+            select: () => ({
+              lean: () =>
+                Promise.reject(new Error("Simulated post-insert resource fail")),
+            }),
+          };
+        }
+        return originalResourceFind(...args);
+      }) as unknown as typeof ResourceModel.find);
+
+      const resFailResp = await userA
+        .post(`/api/v1/resources/${bId}/dependencies`)
+        .set("X-Requested-With", "XMLHttpRequest")
+        .send({ dependencyId: cId });
+      resFindSpy.mockRestore();
+
+      expect(resFailResp.status).toBe(500);
+      expect(resFailResp.body.code).toBe("INTERNAL_SERVER_ERROR");
+      expect(
+        await DependencyModel.countDocuments({
+          sourceResourceId: aId,
+          targetResourceId: bId,
+        }),
+      ).toBe(1);
+      expect(
+        await DependencyModel.countDocuments({
+          sourceResourceId: bId,
+          targetResourceId: cId,
+        }),
+      ).toBe(0);
+
+      // 2. Post-insert DependencyModel.find failure rolls back B -> C.
+      const originalDepFind = DependencyModel.find.bind(DependencyModel);
+      let depFindCalls = 0;
+      const depFindSpy = vi.spyOn(DependencyModel, "find").mockImplementation(((
+        ...args: Parameters<typeof originalDepFind>
+      ) => {
+        depFindCalls += 1;
+        if (depFindCalls === 2) {
+          return {
+            select: () => ({
+              lean: () =>
+                Promise.reject(new Error("Simulated post-insert dependency fail")),
+            }),
+          };
+        }
+        return originalDepFind(...args);
+      }) as unknown as typeof DependencyModel.find);
+
+      const depFailResp = await userA
+        .post(`/api/v1/resources/${bId}/dependencies`)
+        .set("X-Requested-With", "XMLHttpRequest")
+        .send({ dependencyId: cId });
+      depFindSpy.mockRestore();
+
+      expect(depFailResp.status).toBe(500);
+      expect(depFailResp.body.code).toBe("INTERNAL_SERVER_ERROR");
+      expect(
+        await DependencyModel.countDocuments({
+          sourceResourceId: bId,
+          targetResourceId: cId,
+        }),
+      ).toBe(0);
+
+      // 3. Subsequent operation for the same owner succeeds (proves owner lock was released).
+      const followUp = await userA
+        .post(`/api/v1/resources/${cId}/dependencies`)
+        .set("X-Requested-With", "XMLHttpRequest")
+        .send({ dependencyId: dId });
+      expect(followUp.status).toBe(201);
+    });
+
+    it("preserves original error and releases owner lock when compensating rollback deleteOne fails", async () => {
+      const userA = await registerAgent("Rollback Fail", "rbfail@example.com");
+      const aId = await createResource(userA, { name: "rbf-a" });
+      const bId = await createResource(userA, { name: "rbf-b" });
+      const cId = await createResource(userA, { name: "rbf-c" });
+
+      const originalResourceFind = ResourceModel.find.bind(ResourceModel);
+      let resFindCalls = 0;
+      vi.spyOn(ResourceModel, "find").mockImplementation(((
+        ...args: Parameters<typeof originalResourceFind>
+      ) => {
+        resFindCalls += 1;
+        if (resFindCalls === 2) {
+          return {
+            select: () => ({
+              lean: () =>
+                Promise.reject(new Error("mongodb+srv://user:secret@cluster/fail")),
+            }),
+          };
+        }
+        return originalResourceFind(...args);
+      }) as unknown as typeof ResourceModel.find);
+
+      const deleteSpy = vi
+        .spyOn(DependencyModel, "deleteOne")
+        .mockRejectedValueOnce(new Error("Simulated rollback delete failure"));
+      const loggerErrorSpy = vi.spyOn(logger, "error");
+
+      const resp = await userA
+        .post(`/api/v1/resources/${aId}/dependencies`)
+        .set("X-Requested-With", "XMLHttpRequest")
+        .send({ dependencyId: bId });
+
+      // Original verification error (500) is preserved, rollback ran once, and lock released.
+      expect(resp.status).toBe(500);
+      expect(resp.body.code).toBe("INTERNAL_SERVER_ERROR");
+      expect(deleteSpy).toHaveBeenCalledTimes(1);
+      expect(loggerErrorSpy).toHaveBeenCalled();
+
+      vi.restoreAllMocks();
+
+      // Confirm owner lock was released and subsequent mutations succeed.
+      const nextResp = await userA
+        .post(`/api/v1/resources/${bId}/dependencies`)
+        .set("X-Requested-With", "XMLHttpRequest")
+        .send({ dependencyId: cId });
+      expect(nextResp.status).toBe(201);
     });
   });
 });

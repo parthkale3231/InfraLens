@@ -6,6 +6,7 @@ import {
   type ResourceType,
 } from "@infralens/shared";
 import mongoose from "mongoose";
+import { logger } from "../config/logger.js";
 import { AppError } from "../errors/AppError.js";
 import { DependencyModel, type DependencyDto } from "../models/dependency.model.js";
 import { ResourceModel, type ResourceDto } from "../models/resource.model.js";
@@ -114,6 +115,27 @@ function sortResourceSummaries(items: ResourceSummaryDto[]): ResourceSummaryDto[
   return items.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
+async function rollbackInsertedDependency(
+  dependencyId: mongoose.Types.ObjectId,
+  ownerId: mongoose.Types.ObjectId,
+): Promise<void> {
+  try {
+    await DependencyModel.deleteOne({
+      _id: dependencyId,
+      ownerId,
+    });
+  } catch (rollbackError: unknown) {
+    logger.error(
+      {
+        dependencyId: dependencyId.toString(),
+        ownerId: ownerId.toString(),
+        errorName: rollbackError instanceof Error ? rollbackError.name : "UnknownError",
+      },
+      "Failed to roll back dependency after post-insert verification failure",
+    );
+  }
+}
+
 /**
  * Creates a directed dependency `sourceResourceId -> targetResourceId`
  * (source depends on target) with ownership, environment, duplicate,
@@ -124,18 +146,19 @@ export async function createDependency(
   sourceResourceId: string,
   targetResourceId: string,
 ): Promise<DependencyDto> {
-  buildOwnedResourceFilter(sourceResourceId, ownerId);
-  buildOwnedResourceFilter(targetResourceId, ownerId);
+  const { _id: normalizedSourceId, ownerId: normalizedOwnerId } =
+    buildOwnedResourceFilter(sourceResourceId, ownerId);
+  const { _id: normalizedTargetId } = buildOwnedResourceFilter(targetResourceId, ownerId);
 
-  if (sourceResourceId === targetResourceId) {
+  if (normalizedSourceId === normalizedTargetId) {
     throw new AppError("A resource cannot depend on itself", 400, "SELF_DEPENDENCY");
   }
 
-  const ownerObjId = new mongoose.Types.ObjectId(ownerId);
-  const sourceObjId = new mongoose.Types.ObjectId(sourceResourceId);
-  const targetObjId = new mongoose.Types.ObjectId(targetResourceId);
+  const ownerObjId = new mongoose.Types.ObjectId(normalizedOwnerId);
+  const sourceObjId = new mongoose.Types.ObjectId(normalizedSourceId);
+  const targetObjId = new mongoose.Types.ObjectId(normalizedTargetId);
 
-  return withOwnerLock(ownerId, async () => {
+  return withOwnerLock(normalizedOwnerId, async () => {
     const [resources, existingEdgeDocs] = await Promise.all([
       ResourceModel.find({
         _id: { $in: [sourceObjId, targetObjId] },
@@ -148,8 +171,8 @@ export async function createDependency(
         .lean(),
     ]);
 
-    const sourceDoc = resources.find((r) => r._id.toString() === sourceResourceId);
-    const targetDoc = resources.find((r) => r._id.toString() === targetResourceId);
+    const sourceDoc = resources.find((r) => r._id.toString() === normalizedSourceId);
+    const targetDoc = resources.find((r) => r._id.toString() === normalizedTargetId);
 
     if (!sourceDoc || !targetDoc) {
       throw new AppError("Infrastructure resource not found", 404, "RESOURCE_NOT_FOUND");
@@ -166,7 +189,8 @@ export async function createDependency(
     const graphEdges = toGraphEdges(existingEdgeDocs);
 
     const alreadyExists = graphEdges.some(
-      (edge) => edge.sourceId === sourceResourceId && edge.targetId === targetResourceId,
+      (edge) =>
+        edge.sourceId === normalizedSourceId && edge.targetId === normalizedTargetId,
     );
     if (alreadyExists) {
       throw new AppError(
@@ -176,7 +200,7 @@ export async function createDependency(
       );
     }
 
-    if (wouldCreateCycle(graphEdges, sourceResourceId, targetResourceId)) {
+    if (wouldCreateCycle(graphEdges, normalizedSourceId, normalizedTargetId)) {
       throw new AppError(
         "Dependency would create a circular dependency",
         409,
@@ -203,50 +227,70 @@ export async function createDependency(
       throw error;
     }
 
-    // Post-insert check defends against external/multi-instance opposing-edge or resource races.
-    const [postResources, postEdgeDocs] = await Promise.all([
-      ResourceModel.find({
-        _id: { $in: [sourceObjId, targetObjId] },
-        ownerId: ownerObjId,
-      })
-        .select("_id environment")
-        .lean(),
-      DependencyModel.find({ ownerId: ownerObjId })
-        .select("_id sourceResourceId targetResourceId")
-        .lean(),
-    ]);
+    let rolledBack = false;
+    const rollbackOnce = async (): Promise<void> => {
+      if (rolledBack) {
+        return;
+      }
 
-    const postSource = postResources.find((r) => r._id.toString() === sourceResourceId);
-    const postTarget = postResources.find((r) => r._id.toString() === targetResourceId);
+      rolledBack = true;
+      await rollbackInsertedDependency(created._id, ownerObjId);
+    };
 
-    if (!postSource || !postTarget) {
-      await DependencyModel.deleteOne({ _id: created._id });
-      throw new AppError("Infrastructure resource not found", 404, "RESOURCE_NOT_FOUND");
-    }
+    try {
+      // Post-insert check defends against external/multi-instance opposing-edge or resource races.
+      const [postResources, postEdgeDocs] = await Promise.all([
+        ResourceModel.find({
+          _id: { $in: [sourceObjId, targetObjId] },
+          ownerId: ownerObjId,
+        })
+          .select("_id environment")
+          .lean(),
+        DependencyModel.find({ ownerId: ownerObjId })
+          .select("_id sourceResourceId targetResourceId")
+          .lean(),
+      ]);
 
-    if (postSource.environment !== postTarget.environment) {
-      await DependencyModel.deleteOne({ _id: created._id });
-      throw new AppError(
-        "Dependencies can only be created between resources in the same environment",
-        400,
-        "CROSS_ENVIRONMENT_DEPENDENCY",
+      const postSource = postResources.find(
+        (r) => r._id.toString() === normalizedSourceId,
       );
-    }
-
-    const postGraphEdges = toGraphEdges(postEdgeDocs);
-    if (hasCycleThroughNode(postGraphEdges, sourceResourceId)) {
-      await DependencyModel.deleteOne({ _id: created._id });
-      throw new AppError(
-        "Dependency would create a circular dependency",
-        409,
-        "CIRCULAR_DEPENDENCY",
+      const postTarget = postResources.find(
+        (r) => r._id.toString() === normalizedTargetId,
       );
+
+      if (!postSource || !postTarget) {
+        throw new AppError(
+          "Infrastructure resource not found",
+          404,
+          "RESOURCE_NOT_FOUND",
+        );
+      }
+
+      if (postSource.environment !== postTarget.environment) {
+        throw new AppError(
+          "Dependencies can only be created between resources in the same environment",
+          400,
+          "CROSS_ENVIRONMENT_DEPENDENCY",
+        );
+      }
+
+      const postGraphEdges = toGraphEdges(postEdgeDocs);
+      if (hasCycleThroughNode(postGraphEdges, normalizedSourceId)) {
+        throw new AppError(
+          "Dependency would create a circular dependency",
+          409,
+          "CIRCULAR_DEPENDENCY",
+        );
+      }
+    } catch (verificationError: unknown) {
+      await rollbackOnce();
+      throw verificationError;
     }
 
     return {
       id: created._id.toString(),
-      sourceResourceId,
-      targetResourceId,
+      sourceResourceId: normalizedSourceId,
+      targetResourceId: normalizedTargetId,
       createdAt: created.createdAt.toISOString(),
     };
   });
@@ -256,11 +300,15 @@ export async function getResourceDependencies(
   ownerId: string,
   resourceId: string,
 ): Promise<ResourceDependenciesResult> {
-  const filter = buildOwnedResourceFilter(resourceId, ownerId);
-  const ownerObjId = new mongoose.Types.ObjectId(ownerId);
-  const resourceObjId = new mongoose.Types.ObjectId(resourceId);
+  const { _id: normalizedResourceId, ownerId: normalizedOwnerId } =
+    buildOwnedResourceFilter(resourceId, ownerId);
+  const ownerObjId = new mongoose.Types.ObjectId(normalizedOwnerId);
+  const resourceObjId = new mongoose.Types.ObjectId(normalizedResourceId);
 
-  const resourceDoc = await ResourceModel.findOne(filter).lean();
+  const resourceDoc = await ResourceModel.findOne({
+    _id: resourceObjId,
+    ownerId: ownerObjId,
+  }).lean();
   if (!resourceDoc) {
     throw new AppError("Infrastructure resource not found", 404, "RESOURCE_NOT_FOUND");
   }
@@ -337,14 +385,15 @@ export async function deleteDependency(
   sourceResourceId: string,
   targetResourceId: string,
 ): Promise<void> {
-  buildOwnedResourceFilter(sourceResourceId, ownerId);
-  buildOwnedResourceFilter(targetResourceId, ownerId);
+  const { _id: normalizedSourceId, ownerId: normalizedOwnerId } =
+    buildOwnedResourceFilter(sourceResourceId, ownerId);
+  const { _id: normalizedTargetId } = buildOwnedResourceFilter(targetResourceId, ownerId);
 
-  const ownerObjId = new mongoose.Types.ObjectId(ownerId);
-  const sourceObjId = new mongoose.Types.ObjectId(sourceResourceId);
-  const targetObjId = new mongoose.Types.ObjectId(targetResourceId);
+  const ownerObjId = new mongoose.Types.ObjectId(normalizedOwnerId);
+  const sourceObjId = new mongoose.Types.ObjectId(normalizedSourceId);
+  const targetObjId = new mongoose.Types.ObjectId(normalizedTargetId);
 
-  await withOwnerLock(ownerId, async () => {
+  await withOwnerLock(normalizedOwnerId, async () => {
     const sourceExists = await ResourceModel.exists({
       _id: sourceObjId,
       ownerId: ownerObjId,
@@ -426,8 +475,9 @@ export async function getFailureImpactAnalysis(
   ownerId: string,
   originResourceId: string,
 ): Promise<ImpactAnalysisResult> {
-  buildOwnedResourceFilter(originResourceId, ownerId);
-  const ownerObjId = new mongoose.Types.ObjectId(ownerId);
+  const { _id: normalizedOriginId, ownerId: normalizedOwnerId } =
+    buildOwnedResourceFilter(originResourceId, ownerId);
+  const ownerObjId = new mongoose.Types.ObjectId(normalizedOwnerId);
 
   const [resourceDocs, edgeDocs] = await Promise.all([
     ResourceModel.find({ ownerId: ownerObjId }).select("name").lean(),
@@ -441,12 +491,12 @@ export async function getFailureImpactAnalysis(
     name: doc.name,
   }));
 
-  const originExists = graphNodes.some((node) => node.id === originResourceId);
+  const originExists = graphNodes.some((node) => node.id === normalizedOriginId);
   if (!originExists) {
     throw new AppError("Infrastructure resource not found", 404, "RESOURCE_NOT_FOUND");
   }
 
   const graphEdges = toGraphEdges(edgeDocs);
 
-  return analyzeFailureImpact(graphNodes, graphEdges, originResourceId);
+  return analyzeFailureImpact(graphNodes, graphEdges, normalizedOriginId);
 }

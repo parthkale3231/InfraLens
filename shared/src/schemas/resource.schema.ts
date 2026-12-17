@@ -186,7 +186,8 @@ const metadataSchema = z
 export const resourceIdSchema = z
   .string()
   .trim()
-  .regex(OBJECT_ID_PATTERN, "Invalid resource identifier");
+  .regex(OBJECT_ID_PATTERN, "Invalid resource identifier")
+  .transform((id) => id.toLowerCase());
 
 export const createResourceSchema = z.strictObject({
   name: z
