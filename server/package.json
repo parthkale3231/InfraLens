@@ -4,7 +4,12 @@
   "private": true,
   "type": "module",
   "description": "InfraLens REST API",
-  "scripts": {},
+  "scripts": {
+  "dev": "tsx watch src/server.ts",
+  "build": "tsc",
+  "start": "node dist/server.js",
+  "typecheck": "tsc --noEmit"
+},
   "dependencies": {
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
@@ -20,7 +25,7 @@
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/morgan": "^1.9.10",
-    "@types/node": "^26.6.12",
+    "@types/node": "^24.19.5",
     "tsx": "^4.23.16",
     "typescript": "^6.0.3"
   }
