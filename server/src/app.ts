@@ -5,6 +5,8 @@ import { pinoHttp } from "pino-http";
 import { logger } from "./config/logger.js";
 import { env } from "./config/env.js";
 import cookieParser from "cookie-parser";
+import { notFoundMiddleware } from "./middlewares/notFound.middleware.js";
+import { errorMiddleware } from "./middlewares/error.middleware.js";
 
 const app = express();
 app.use(
@@ -49,5 +51,8 @@ app.get("/api/v1/health", (_req, res) => {
     uptime: process.uptime(),
   });
 });
+
+app.use(notFoundMiddleware);
+app.use(errorMiddleware);
 
 export default app;

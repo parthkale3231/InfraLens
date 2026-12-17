@@ -8,8 +8,9 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
-    "typecheck": "tsc --noEmit",
-    "lint": "eslint src --config ../eslint.config.mjs"
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "lint": "eslint src tests vitest.config.ts --config ../eslint.config.mjs",
+    "test": "vitest run"
   },
   "dependencies": {
     "cookie-parser": "^1.4.7",
