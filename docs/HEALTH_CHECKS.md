@@ -143,9 +143,10 @@ The readiness probe (`pingDatabase` in `server/src/config/database.ts`) reuses t
 
 ## 7. Known Limitations
 
-- **Graceful shutdown not yet wired:** `evaluateReadiness` supports an `isShuttingDown` option, but process signal handling (`SIGTERM`/`SIGINT`) and server draining are deferred to a future milestone.
+- **Single-process readiness coordination:** Readiness and shutdown state are tracked per Node.js process via `lifecycle.service.ts` (`evaluateReadiness` reads `isApplicationShuttingDown()` by default).
 - **No secondary dependency checks yet:** Currently only MongoDB readiness is verified; future subsystems (queues, external cloud integrations) are not yet present.
-- **Driver abort timing:** If the underlying driver operation ignores `AbortSignal` during certain socket states, `Promise.race` bounds the HTTP response time to `2s`, while the underlying socket call completes or times out independently according to MongoDB driver socket settings.
+- **Driver abort timing:** If the underlying driver operation ignores `AbortSignal` during certain socket states, `Promise.race` bounds the HTTP response time to `2s`, while `pingDatabase` refuses to stack additional pings until the stalled driver promise settles.
+- **Graceful shutdown companion guide:** See [Graceful Shutdown Architecture](GRACEFUL_SHUTDOWN.md) for signal handling, HTTP draining, and `SHUTDOWN_TIMEOUT_MS` details.
 
 ---
 
