@@ -8,6 +8,7 @@ import {
 } from "@infralens/shared";
 import mongoose from "mongoose";
 import { AppError } from "../errors/AppError.js";
+import { DependencyModel } from "../models/dependency.model.js";
 import {
   ResourceModel,
   type IResource,
@@ -17,6 +18,7 @@ import {
   buildOwnedResourceFilter,
   buildOwnedScopeFilter,
 } from "../utils/authorization.js";
+import { withOwnerLock } from "../utils/ownerLock.js";
 
 export interface PaginationMeta {
   page: number;
@@ -241,6 +243,23 @@ export async function getResourceById(
   return toResourceDto(doc);
 }
 
+async function assertResourceHasNoDependencies(
+  ownerId: string,
+  resourceId: string,
+  message: string,
+): Promise<void> {
+  const resourceObjectId = new mongoose.Types.ObjectId(resourceId);
+  const ownerObjectId = new mongoose.Types.ObjectId(ownerId);
+  const hasDependencies = await DependencyModel.exists({
+    ownerId: ownerObjectId,
+    $or: [{ sourceResourceId: resourceObjectId }, { targetResourceId: resourceObjectId }],
+  });
+
+  if (hasDependencies) {
+    throw new AppError(message, 409, "RESOURCE_HAS_DEPENDENCIES");
+  }
+}
+
 export async function updateResource(
   ownerId: string,
   resourceId: string,
@@ -260,10 +279,6 @@ export async function updateResource(
 
   if (input.type !== undefined) {
     updateFields["type"] = input.type;
-  }
-
-  if (input.environment !== undefined) {
-    updateFields["environment"] = input.environment;
   }
 
   if (input.region !== undefined) {
@@ -290,39 +305,82 @@ export async function updateResource(
     updateFields["metadata"] = input.metadata;
   }
 
-  let updated: ResourceRecord | null;
-  try {
-    updated = await ResourceModel.findOneAndUpdate(
-      filter,
-      { $set: updateFields },
-      { returnDocument: "after", runValidators: true },
-    ).lean();
-  } catch (error: unknown) {
-    if (isMongoDuplicateKeyError(error)) {
-      throw new AppError(
-        "A resource with this name already exists in the selected environment",
-        409,
-        "DUPLICATE_RESOURCE",
-      );
+  const applyUpdate = async (): Promise<ResourceDto> => {
+    if (input.environment !== undefined) {
+      const existing = await ResourceModel.findOne(filter).select("environment").lean();
+      if (!existing) {
+        throw new AppError(
+          "Infrastructure resource not found",
+          404,
+          "RESOURCE_NOT_FOUND",
+        );
+      }
+
+      if (input.environment !== existing.environment) {
+        await assertResourceHasNoDependencies(
+          ownerId,
+          resourceId,
+          "Cannot change resource environment while dependencies exist",
+        );
+      }
+
+      updateFields["environment"] = input.environment;
     }
 
-    throw error;
+    let updated: ResourceRecord | null;
+    try {
+      updated = await ResourceModel.findOneAndUpdate(
+        filter,
+        { $set: updateFields },
+        { returnDocument: "after", runValidators: true },
+      ).lean();
+    } catch (error: unknown) {
+      if (isMongoDuplicateKeyError(error)) {
+        throw new AppError(
+          "A resource with this name already exists in the selected environment",
+          409,
+          "DUPLICATE_RESOURCE",
+        );
+      }
+
+      throw error;
+    }
+
+    if (!updated) {
+      throw new AppError("Infrastructure resource not found", 404, "RESOURCE_NOT_FOUND");
+    }
+
+    return toResourceDto(updated);
+  };
+
+  if (input.environment !== undefined) {
+    return withOwnerLock(ownerId, applyUpdate);
   }
 
-  if (!updated) {
-    throw new AppError("Infrastructure resource not found", 404, "RESOURCE_NOT_FOUND");
-  }
-
-  return toResourceDto(updated);
+  return applyUpdate();
 }
 
 export async function deleteResource(ownerId: string, resourceId: string): Promise<void> {
   const filter = buildOwnedResourceFilter(resourceId, ownerId);
-  const deleted = await ResourceModel.findOneAndDelete(filter).lean();
 
-  if (!deleted) {
-    throw new AppError("Infrastructure resource not found", 404, "RESOURCE_NOT_FOUND");
-  }
+  await withOwnerLock(ownerId, async () => {
+    const existing = await ResourceModel.findOne(filter).select("_id").lean();
+    if (!existing) {
+      throw new AppError("Infrastructure resource not found", 404, "RESOURCE_NOT_FOUND");
+    }
+
+    await assertResourceHasNoDependencies(
+      ownerId,
+      resourceId,
+      "Cannot delete resource while dependencies exist. Remove its dependencies first.",
+    );
+
+    const deleted = await ResourceModel.findOneAndDelete(filter).lean();
+
+    if (!deleted) {
+      throw new AppError("Infrastructure resource not found", 404, "RESOURCE_NOT_FOUND");
+    }
+  });
 }
 
 export async function getResourceStats(ownerId: string): Promise<ResourceStatsResult> {

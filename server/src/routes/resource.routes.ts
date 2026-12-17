@@ -1,5 +1,12 @@
 import { Router } from "express";
 import {
+  createDependency,
+  deleteDependency,
+  getFailureImpact,
+  getResourceDependencies,
+  getTopology,
+} from "../controllers/dependency.controller.js";
+import {
   createResource,
   deleteResource,
   getResourceById,
@@ -18,8 +25,11 @@ const resourceRouter = Router();
 
 resourceRouter.use(requireAuth);
 
-// Must be registered before /:id so "stats" is not matched as a resource identifier.
+// Static routes must be registered before /:id so "stats" and "topology"
+// are never captured as a resource identifier parameter.
 resourceRouter.get("/stats", getResourceStats);
+resourceRouter.get("/topology", getTopology);
+
 resourceRouter.get("/", listResources);
 resourceRouter.post("/", requireJsonContentType, csrfProtection, createResource);
 resourceRouter.get("/:id", getResourceById);
@@ -30,5 +40,20 @@ resourceRouter.delete(
   csrfProtection,
   deleteResource,
 );
+
+resourceRouter.post(
+  "/:id/dependencies",
+  requireJsonContentType,
+  csrfProtection,
+  createDependency,
+);
+resourceRouter.get("/:id/dependencies", getResourceDependencies);
+resourceRouter.delete(
+  "/:id/dependencies/:dependencyId",
+  requireOptionalJsonContentType,
+  csrfProtection,
+  deleteDependency,
+);
+resourceRouter.get("/:id/impact", getFailureImpact);
 
 export default resourceRouter;
