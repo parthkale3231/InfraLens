@@ -153,6 +153,6 @@ Runs a `$match` (`ownerId: new ObjectId(ownerId)`) followed by a single `$facet`
 
 ## 7. Known Limitations & Future Integration
 
-- **Dependency & incident lifecycle:** Deleting a resource via `DELETE /api/v1/resources/:id` currently removes the document directly. Dependency-edge cleanup/protection and incident history retention rules will be introduced when the dependency graph and incident management modules are implemented.
+- **Dependency deletion protection:** `DELETE /api/v1/resources/:id` and environment changes via `PATCH /api/v1/resources/:id` are blocked with `409 RESOURCE_HAS_DEPENDENCIES` while incoming or outgoing dependencies exist. See [Dependency Mapping & Failure Impact](DEPENDENCIES.md).
+- **Incident history retention:** Cascade or archival rules for incidents will be introduced alongside the incident management module.
 - **Manual inventory only:** Live cloud-provider discovery, billing sync, and automated telemetry polling are out of scope for this milestone.
-- **Next integration:** Upcoming dependency-mapping services will reference `Resource._id` (scoped by `ownerId`) as graph nodes for BFS failure-impact and root-cause analysis.

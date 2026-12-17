@@ -72,6 +72,7 @@ npm run dev
 ## Documentation
 
 - [Infrastructure Inventory Management](docs/INFRASTRUCTURE.md)
+- [Dependency Mapping & Failure Impact](docs/DEPENDENCIES.md)
 - [Authentication & Session Architecture](docs/AUTHENTICATION.md)
 - [Authorization & Ownership Architecture](docs/AUTHORIZATION.md)
 - [Health Checks](docs/HEALTH_CHECKS.md)
