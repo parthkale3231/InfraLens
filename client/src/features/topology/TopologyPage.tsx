@@ -20,8 +20,8 @@ export function TopologyPage() {
 
       <EmptyState
         icon={Network}
-        title="Dependency graph unavailable"
-        description="Sign in to map upstream and downstream dependencies and inspect blast-radius propagation across services."
+        title="No service dependencies mapped"
+        description="Upstream and downstream resource relationships for your workspace will appear here once the topology canvas is connected."
         action={
           <Button asChild variant="secondary" size="sm">
             <Link to={APP_ROUTES.overview}>

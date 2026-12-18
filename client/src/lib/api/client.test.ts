@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApiClientError,
+  advanceSessionEpoch,
   apiRequest,
   apiRequestRaw,
   resolveApiBaseUrl,
+  setUnauthorizedHandler,
 } from "./client.ts";
 
 function mockJsonResponse(
@@ -182,5 +184,96 @@ describe("API client", () => {
     await expect(
       apiRequest("/resources/123", { method: "DELETE" }),
     ).resolves.toBeUndefined();
+  });
+
+  it("normalizes abort and network errors thrown while reading response.text()", async () => {
+    const controller = new AbortController();
+    const brokenBodyResponse = {
+      ok: true,
+      status: 200,
+      text: () =>
+        Promise.reject(new DOMException("Aborted during body read", "AbortError")),
+    } as unknown as Response;
+
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(brokenBodyResponse));
+    controller.abort();
+
+    await expect(
+      apiRequest("/resources", { signal: controller.signal }),
+    ).rejects.toMatchObject({
+      name: "ApiClientError",
+      code: "REQUEST_ABORTED",
+      isAborted: true,
+    });
+
+    const disconnectBodyResponse = {
+      ok: true,
+      status: 200,
+      text: () => Promise.reject(new TypeError("Stream dropped")),
+    } as unknown as Response;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>().mockResolvedValue(disconnectBodyResponse),
+    );
+
+    await expect(apiRequest("/resources")).rejects.toMatchObject({
+      name: "ApiClientError",
+      code: "NETWORK_ERROR",
+      isNetworkError: true,
+    });
+  });
+
+  it("retains HTTP 401 status and triggers unauthorized handlers on non-JSON 401 responses", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(new Response("Unauthorized", { status: 401 })),
+    );
+
+    const onUnauthorized = vi.fn();
+    const globalHandler = vi.fn();
+    const unregister = setUnauthorizedHandler(globalHandler);
+
+    await expect(apiRequest("/resources", { onUnauthorized })).rejects.toMatchObject({
+      name: "ApiClientError",
+      statusCode: 401,
+      code: "UNAUTHORIZED",
+    });
+
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    expect(globalHandler).toHaveBeenCalledTimes(1);
+    unregister();
+  });
+
+  it("ignores stale 401 unauthorized callbacks after advanceSessionEpoch()", async () => {
+    let resolveDelayed401: ((value: Response) => void) | undefined;
+    const delayedPromise = new Promise<Response>((resolve) => {
+      resolveDelayed401 = resolve;
+    });
+
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockReturnValue(delayedPromise));
+
+    const globalHandler = vi.fn();
+    const unregister = setUnauthorizedHandler(globalHandler);
+
+    const staleRequest = apiRequest("/resources");
+    // Session switches to a newly authenticated user before the old 401 settles
+    advanceSessionEpoch();
+    resolveDelayed401?.(
+      mockJsonResponse(
+        {
+          success: false,
+          message: "Authentication required",
+          code: "UNAUTHORIZED",
+          timestamp: "2026-01-01T00:00:00.000Z",
+        },
+        401,
+      ),
+    );
+
+    await expect(staleRequest).rejects.toMatchObject({ statusCode: 401 });
+    expect(globalHandler).not.toHaveBeenCalled();
+    unregister();
   });
 });

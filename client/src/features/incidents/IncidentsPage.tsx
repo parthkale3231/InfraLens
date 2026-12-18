@@ -20,8 +20,8 @@ export function IncidentsPage() {
 
       <EmptyState
         icon={Flame}
-        title="No active incident session"
-        description="Sign in to create incidents, record investigation timelines, capture impact snapshots, and track resolution metrics."
+        title="No incidents in workspace"
+        description="Incident lifecycle tracking, impact snapshots, and timeline entries will appear here once incident views are connected."
         action={
           <Button asChild variant="secondary" size="sm">
             <Link to={APP_ROUTES.overview}>

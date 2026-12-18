@@ -4,15 +4,30 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { appRoutes } from "@/app/router/routes.tsx";
 import { AppShell } from "@/components/layout/AppShell.tsx";
 import { RouteErrorBoundary } from "@/features/errors/RouteErrorBoundary.tsx";
-import { renderApp } from "@/test/renderWithProviders.tsx";
+import { renderApp, TEST_AUTH_USER } from "@/test/renderWithProviders.tsx";
 
 function ThrowingRoute(): null {
   throw new Error("Simulated view failure");
 }
 
 function mockHealthyBackend(uptime = 3665): ReturnType<typeof vi.fn<typeof fetch>> {
-  const fetchMock = vi.fn<typeof fetch>().mockImplementation(() =>
-    Promise.resolve(
+  const fetchMock = vi.fn<typeof fetch>().mockImplementation((input) => {
+    const url = typeof input === "string" ? input : input.toString();
+    if (url.endsWith("/auth/me")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            success: true,
+            message: "Current user retrieved",
+            data: { user: TEST_AUTH_USER },
+            timestamp: "2026-01-01T00:00:00.000Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    }
+
+    return Promise.resolve(
       new Response(
         JSON.stringify({
           success: true,
@@ -23,8 +38,8 @@ function mockHealthyBackend(uptime = 3665): ReturnType<typeof vi.fn<typeof fetch
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       ),
-    ),
-  );
+    );
+  });
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
@@ -133,7 +148,7 @@ describe("AppRouter routing, fallbacks, and error boundaries", () => {
       ).toBeInTheDocument();
     });
     expect(
-      screen.getByRole("heading", { name: "No resources visible" }),
+      screen.getByRole("heading", { name: "No infrastructure resources yet" }),
     ).toBeInTheDocument();
   });
 });

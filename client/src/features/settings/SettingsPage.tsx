@@ -1,4 +1,4 @@
-import { Monitor, Moon, PanelLeft, RotateCcw, Sun } from "lucide-react";
+import { LogOut, Monitor, Moon, PanelLeft, RotateCcw, Sun, User } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/common/PageHeader.tsx";
 import { Badge } from "@/components/ui/Badge.tsx";
@@ -11,16 +11,22 @@ import {
   CardTitle,
 } from "@/components/ui/Card.tsx";
 import { Separator } from "@/components/ui/Separator.tsx";
+import { useCurrentUser } from "@/features/auth/hooks/useCurrentUser.ts";
+import { useLogout } from "@/features/auth/hooks/useLogout.ts";
+import { getUserInitials } from "@/features/auth/types/auth.ts";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle.ts";
 import { useLayoutPreferences } from "@/hooks/useLayoutPreferences.ts";
 import { useTheme } from "@/hooks/useTheme.ts";
 import { cn } from "@/lib/utils/cn.ts";
+import { formatDateTime, formatExactTimestampTooltip } from "@/lib/utils/dateTime.ts";
 
 export function SettingsPage() {
   useDocumentTitle("Settings");
   const { theme, setTheme } = useTheme();
   const { sidebarCollapsed, setSidebarCollapsed, resetSidebarPreference } =
     useLayoutPreferences();
+  const { data: user } = useCurrentUser();
+  const logoutMutation = useLogout();
 
   const handleResetSidebar = () => {
     resetSidebarPreference();
@@ -31,8 +37,52 @@ export function SettingsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Console Settings"
-        description="Manage local appearance and layout preferences. Only non-sensitive UI settings are stored in your browser."
+        description="View your active workspace account and configure console appearance and layout preferences."
       />
+
+      {user && (
+        <Card data-testid="settings-account-card">
+          <CardHeader className="pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <div
+                  aria-hidden="true"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-primary/30 bg-primary-soft font-mono text-sm font-semibold text-primary"
+                >
+                  {getUserInitials(user.name)}
+                </div>
+                <div className="min-w-0">
+                  <CardTitle className="truncate">{user.name}</CardTitle>
+                  <CardDescription className="truncate">{user.email}</CardDescription>
+                </div>
+              </div>
+              <Badge variant="success">Active Session</Badge>
+            </div>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3 border-t border-border-subtle pt-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-2 text-[12px] text-foreground-secondary">
+              <User aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted" />
+              <span>Account created:</span>
+              <span
+                className="font-medium text-foreground"
+                title={formatExactTimestampTooltip(user.createdAt)}
+              >
+                {formatDateTime(user.createdAt)}
+              </span>
+            </div>
+            <Button
+              variant="destructive"
+              size="sm"
+              loading={logoutMutation.isPending}
+              onClick={() => logoutMutation.mutate()}
+              data-testid="settings-logout-button"
+            >
+              <LogOut aria-hidden="true" className="h-3.5 w-3.5" />
+              {logoutMutation.isPending ? "Signing out..." : "Sign out"}
+            </Button>
+          </CardContent>
+        </Card>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>

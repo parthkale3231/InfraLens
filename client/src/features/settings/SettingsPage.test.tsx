@@ -3,28 +3,59 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SIDEBAR_STORAGE_KEY } from "@/app/providers/layoutPreferencesContext.ts";
 import { THEME_STORAGE_KEY } from "@/app/providers/themeContext.ts";
-import { renderApp } from "@/test/renderWithProviders.tsx";
+import { renderApp, TEST_AUTH_USER } from "@/test/renderWithProviders.tsx";
 
 describe("SettingsPage", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it("switches themes via radio controls and resets sidebar preference", async () => {
+  it("displays authenticated account details, switches themes, resets sidebar, and triggers logout", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn<typeof fetch>().mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            success: true,
-            message: "InfraLens API is running",
-            environment: "development",
-            timestamp: "2026-01-01T00:00:00.000Z",
-            uptime: 10,
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        ),
-      ),
+      vi.fn<typeof fetch>().mockImplementation((input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/auth/me")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                success: true,
+                message: "Current user retrieved",
+                data: { user: TEST_AUTH_USER },
+                timestamp: "2026-01-01T00:00:00.000Z",
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            ),
+          );
+        }
+
+        if (url.endsWith("/auth/logout")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                success: true,
+                message: "Logged out successfully",
+                data: null,
+                timestamp: "2026-01-01T00:00:00.000Z",
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            ),
+          );
+        }
+
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              message: "InfraLens API is running",
+              environment: "development",
+              timestamp: "2026-01-01T00:00:00.000Z",
+              uptime: 10,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }),
     );
 
     localStorage.setItem(SIDEBAR_STORAGE_KEY, "true");
@@ -32,7 +63,11 @@ describe("SettingsPage", () => {
 
     renderApp({ initialEntries: ["/settings"] });
 
-    const lightRadio = await screen.findByTestId("settings-theme-light");
+    const accountCard = await screen.findByTestId("settings-account-card");
+    expect(accountCard).toHaveTextContent(TEST_AUTH_USER.name);
+    expect(accountCard).toHaveTextContent(TEST_AUTH_USER.email);
+
+    const lightRadio = screen.getByTestId("settings-theme-light");
     const darkRadio = screen.getByTestId("settings-theme-dark");
 
     expect(darkRadio).toHaveAttribute("aria-checked", "true");
@@ -52,6 +87,11 @@ describe("SettingsPage", () => {
       expect(
         screen.getByRole("complementary", { name: "Primary workspace navigation" }),
       ).toHaveAttribute("data-collapsed", "false");
+    });
+
+    await user.click(screen.getByTestId("settings-logout-button"));
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
     });
   });
 });
