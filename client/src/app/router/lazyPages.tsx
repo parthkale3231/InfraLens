@@ -1,0 +1,41 @@
+import { lazy } from "react";
+
+export const OverviewPage = lazy(async () => {
+  const mod = await import("@/features/overview/OverviewPage.tsx");
+  return { default: mod.OverviewPage };
+});
+
+export const ResourcesPage = lazy(async () => {
+  const mod = await import("@/features/resources/ResourcesPage.tsx");
+  return { default: mod.ResourcesPage };
+});
+
+export const TopologyPage = lazy(async () => {
+  const mod = await import("@/features/topology/TopologyPage.tsx");
+  return { default: mod.TopologyPage };
+});
+
+export const IncidentsPage = lazy(async () => {
+  const mod = await import("@/features/incidents/IncidentsPage.tsx");
+  return { default: mod.IncidentsPage };
+});
+
+export const RootCausePage = lazy(async () => {
+  const mod = await import("@/features/root-cause/RootCausePage.tsx");
+  return { default: mod.RootCausePage };
+});
+
+export const SimulationsPage = lazy(async () => {
+  const mod = await import("@/features/simulations/SimulationsPage.tsx");
+  return { default: mod.SimulationsPage };
+});
+
+export const SettingsPage = lazy(async () => {
+  const mod = await import("@/features/settings/SettingsPage.tsx");
+  return { default: mod.SettingsPage };
+});
+
+export const NotFoundPage = lazy(async () => {
+  const mod = await import("@/features/errors/NotFoundPage.tsx");
+  return { default: mod.NotFoundPage };
+});

@@ -1,0 +1,98 @@
+/* Semantic design tokens for dark (default) and light operational themes. */
+
+:root,
+:root.dark {
+  --bg-canvas: #080d16;
+  --bg-sidebar: #0c1320;
+  --bg-surface: #111b2b;
+  --bg-elevated: #172235;
+  --bg-subtle: #131f33;
+
+  --border-subtle: #1d2a3d;
+  --border-default: #263449;
+  --border-strong: #354764;
+
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #8596ad;
+
+  --accent-primary: #22d3ee;
+  --accent-primary-fg: #06202a;
+  --accent-primary-soft: rgba(34, 211, 238, 0.12);
+
+  --accent-secondary: #1e293b;
+  --accent-secondary-fg: #e2e8f0;
+
+  --accent-intelligence: #a78bfa;
+  --accent-intelligence-soft: rgba(167, 139, 250, 0.14);
+
+  --status-success: #22c55e;
+  --status-success-soft: rgba(34, 197, 94, 0.14);
+  --status-success-border: rgba(34, 197, 94, 0.35);
+
+  --status-warning: #f59e0b;
+  --status-warning-soft: rgba(245, 158, 11, 0.14);
+  --status-warning-border: rgba(245, 158, 11, 0.35);
+
+  --status-danger: #ef4444;
+  --status-danger-fg: #ffffff;
+  --status-danger-soft: rgba(239, 68, 68, 0.15);
+  --status-danger-border: rgba(239, 68, 68, 0.38);
+
+  --status-neutral: #94a3b8;
+  --status-neutral-soft: rgba(148, 163, 184, 0.14);
+  --status-neutral-border: rgba(148, 163, 184, 0.3);
+
+  --focus-ring: #22d3ee;
+  --shadow-elevated: 0 10px 30px -10px rgba(2, 6, 23, 0.65);
+
+  color-scheme: dark;
+}
+
+:root.light {
+  --bg-canvas: #f8fafc;
+  --bg-sidebar: #f1f5f9;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f1f5f9;
+  --bg-subtle: #e2e8f0;
+
+  --border-subtle: #e2e8f0;
+  --border-default: #cbd5e1;
+  --border-strong: #94a3b8;
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #526075;
+
+  --accent-primary: #0c6882;
+  --accent-primary-fg: #ffffff;
+  --accent-primary-soft: rgba(12, 104, 130, 0.1);
+
+  --accent-secondary: #e2e8f0;
+  --accent-secondary-fg: #0f172a;
+
+  --accent-intelligence: #6d28d9;
+  --accent-intelligence-soft: rgba(109, 40, 217, 0.1);
+
+  --status-success: #166534;
+  --status-success-soft: rgba(22, 163, 74, 0.12);
+  --status-success-border: rgba(22, 163, 74, 0.35);
+
+  --status-warning: #9a4408;
+  --status-warning-soft: rgba(217, 119, 6, 0.12);
+  --status-warning-border: rgba(217, 119, 6, 0.35);
+
+  --status-danger: #b91c1c;
+  --status-danger-fg: #ffffff;
+  --status-danger-soft: rgba(220, 38, 38, 0.12);
+  --status-danger-border: rgba(220, 38, 38, 0.35);
+
+  --status-neutral: #475569;
+  --status-neutral-soft: rgba(100, 116, 139, 0.12);
+  --status-neutral-border: rgba(100, 116, 139, 0.3);
+
+  --focus-ring: #0c6882;
+  --shadow-elevated: 0 10px 25px -10px rgba(15, 23, 42, 0.12);
+
+  color-scheme: light;
+}
