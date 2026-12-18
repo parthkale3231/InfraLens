@@ -53,6 +53,12 @@ function CandidateCard({
 }) {
   return (
     <Card
+      data-testid={isPrimary ? "rca-primary-candidate" : `rca-candidate-${rank}`}
+      aria-label={
+        isPrimary
+          ? `Primary suspect ${candidate.name}`
+          : `Candidate ${rank} ${candidate.name}`
+      }
       className={
         isPrimary
           ? "border-intelligence/45 bg-intelligence-soft/15"
@@ -118,7 +124,11 @@ function CandidateCard({
           <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
             Shortest Dependency Path
           </p>
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px]">
+          <nav
+            aria-label="Shortest dependency path"
+            data-testid="rca-shortest-path"
+            className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px]"
+          >
             {candidate.dependencyPath.map((hop, idx) => (
               <span key={`${hop.id}-${idx}`} className="inline-flex items-center gap-1.5">
                 <Link
@@ -132,7 +142,7 @@ function CandidateCard({
                 ) : null}
               </span>
             ))}
-          </div>
+          </nav>
         </div>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -140,7 +150,10 @@ function CandidateCard({
             <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
               Observed Dependency Evidence
             </p>
-            <ul className="mt-1.5 space-y-1.5 text-[12px] text-foreground">
+            <ul
+              data-testid="rca-candidate-evidence"
+              className="mt-1.5 space-y-1.5 text-[12px] text-foreground"
+            >
               {candidate.evidence.map((line, index) => (
                 <li key={index} className="flex items-start gap-2">
                   <ShieldAlert
@@ -259,7 +272,7 @@ export function RootCauseAnalysisPanel({
         </Card>
       ) : (
         <>
-          <Card>
+          <Card data-testid="rca-analysis-summary">
             <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
@@ -284,7 +297,10 @@ export function RootCauseAnalysisPanel({
                     {formatRootCauseStatusLabel(analysis.analysisStatus)}
                   </Badge>
                 </div>
-                <p className="text-[12px] text-foreground-secondary">
+                <p
+                  data-testid="rca-investigating-target"
+                  className="text-[12px] text-foreground-secondary"
+                >
                   Investigating:{" "}
                   <Link
                     to={`/resources/${analysis.origin.id}`}
@@ -349,7 +365,7 @@ export function RootCauseAnalysisPanel({
           </div>
 
           {analysis.candidates.length === 0 ? (
-            <Card>
+            <Card data-testid="rca-empty-candidates">
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
                   {analysis.analysisStatus === "NO_UNHEALTHY_DEPENDENCIES" ? (

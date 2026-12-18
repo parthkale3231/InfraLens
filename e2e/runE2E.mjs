@@ -230,9 +230,26 @@ class CdpClient {
     await delay(220);
   }
 
-  async screenshot(filename) {
+  async waitForSuccessToastsToClear(timeoutMs = 5500) {
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      const count = await this.eval(
+        `document.querySelectorAll('[data-sonner-toast][data-type="success"]').length`,
+      );
+      if (count === 0) {
+        return;
+      }
+      await delay(120);
+    }
+  }
+
+  async screenshot(filename, { waitForToasts = true } = {}) {
     if (!this.screenshotsDir) {
       return;
+    }
+    if (waitForToasts) {
+      // Wait for transient success toasts to auto-dismiss naturally without suppressing notifications.
+      await this.waitForSuccessToastsToClear();
     }
     await delay(300);
     const { data } = await this.send("Page.captureScreenshot", {
@@ -566,6 +583,59 @@ async function main() {
     await cdp.waitForText("Blast Radius Preview");
     await cdp.screenshot("07-resource-details.png");
 
+    // Verify PATCH description save -> refetch -> explicit clear ("") -> refetch persistence
+    const dbDetailUrl = await cdp.eval(`window.location.href`);
+    await cdp.clickButtonByText("Edit", true);
+    await cdp.waitForText("Edit orders-db-primary");
+    await cdp.setInputValue(
+      "#resource-description",
+      "Primary Postgres order database instance",
+    );
+    await cdp.clickButtonByText("Save Changes", true);
+    await cdp.waitFor(
+      `!document.querySelector('[role="dialog"]')`,
+      "close edit dialog 1",
+    );
+
+    await cdp.navigate(dbDetailUrl);
+    await cdp.waitForText("Resource Attributes");
+    await cdp.clickButtonByText("Edit", true);
+    await cdp.waitForText("Edit orders-db-primary");
+    const savedDescAfterRefetch = await cdp.eval(
+      `document.querySelector('#resource-description')?.value ?? null`,
+    );
+    if (savedDescAfterRefetch !== "Primary Postgres order database instance") {
+      throw new Error(
+        `Expected refetched description to match saved text, got ${JSON.stringify(savedDescAfterRefetch)}`,
+      );
+    }
+
+    // Clear the description explicitly and confirm reload/refetch returns empty ""
+    await cdp.setInputValue("#resource-description", "");
+    await cdp.clickButtonByText("Save Changes", true);
+    await cdp.waitFor(
+      `!document.querySelector('[role="dialog"]')`,
+      "close edit dialog 2",
+    );
+
+    await cdp.navigate(dbDetailUrl);
+    await cdp.waitForText("Resource Attributes");
+    await cdp.clickButtonByText("Edit", true);
+    await cdp.waitForText("Edit orders-db-primary");
+    const clearedDescAfterRefetch = await cdp.eval(
+      `document.querySelector('#resource-description')?.value ?? null`,
+    );
+    if (clearedDescAfterRefetch !== "") {
+      throw new Error(
+        `Expected cleared description after refetch to be "", got ${JSON.stringify(clearedDescAfterRefetch)}`,
+      );
+    }
+    await cdp.clickButtonByText("Cancel", true);
+    await cdp.waitFor(
+      `!document.querySelector('[role="dialog"]')`,
+      "close edit dialog 3",
+    );
+
     // =========================================================================
     // STEP C: Wire 5 directed dependencies & verify Blast Radius in Topology
     // =========================================================================
@@ -659,14 +729,114 @@ async function main() {
     await cdp.clickButtonByText("Simulations", true);
     await cdp.waitForText("Live Simulation Overlay");
     await cdp.clickButtonByText("Simulated RootLens", false);
-    await cdp.waitForText("Primary Suspect #1");
-    await cdp.waitForText("Simulated Failure State");
-    await cdp.waitForText("orders-db-primary");
+    await cdp.waitFor(
+      `Boolean(document.querySelector('[data-testid="rca-primary-candidate"]'))`,
+      "primary RootLens candidate card",
+    );
+
+    const simRcaCheck = await cdp.eval(`(() => {
+      const selectorText = document.querySelector('#rca-sim-resource-selector')?.innerText?.trim() ?? '';
+      const investigatingText = document.querySelector('[data-testid="rca-investigating-target"]')?.innerText?.trim() ?? '';
+      const candidatesSection = document.querySelector('section[aria-label="Ranked root cause candidates"]');
+      const primaryCard = candidatesSection?.querySelector('[data-testid="rca-primary-candidate"]');
+      const primaryText = primaryCard?.innerText ?? '';
+      const pathHops = [...(primaryCard?.querySelectorAll('[data-testid="rca-shortest-path"] a') ?? [])]
+        .map((a) => a.innerText.trim());
+      const evidenceText = primaryCard?.querySelector('[data-testid="rca-candidate-evidence"]')?.innerText?.trim() ?? '';
+      return {
+        selectorText,
+        investigatingText,
+        hasPrimaryCard: Boolean(primaryCard),
+        primaryText,
+        pathHops,
+        evidenceText,
+      };
+    })()`);
+
+    if (!simRcaCheck.selectorText.includes("payments-service")) {
+      throw new Error(
+        `Expected RootLens resource selector to target payments-service, got: ${simRcaCheck.selectorText}`,
+      );
+    }
+    if (!simRcaCheck.investigatingText.includes("payments-service")) {
+      throw new Error(
+        `Expected RootLens investigating target to be payments-service, got: ${simRcaCheck.investigatingText}`,
+      );
+    }
+    if (
+      !simRcaCheck.hasPrimaryCard ||
+      !simRcaCheck.primaryText.includes("orders-db-primary")
+    ) {
+      throw new Error(
+        `Expected Primary Suspect card to specifically identify orders-db-primary: ${simRcaCheck.primaryText}`,
+      );
+    }
+    if (!simRcaCheck.primaryText.includes("Simulated Failure State")) {
+      throw new Error(
+        `Expected Primary Suspect card to display Simulated Failure State badge: ${simRcaCheck.primaryText}`,
+      );
+    }
+    if (!simRcaCheck.primaryText.includes("Direct Dependency (1 hop)")) {
+      throw new Error(
+        `Expected Primary Suspect card to indicate Direct Dependency (1 hop): ${simRcaCheck.primaryText}`,
+      );
+    }
+    if (
+      simRcaCheck.pathHops.length !== 2 ||
+      simRcaCheck.pathHops[0] !== "payments-service" ||
+      simRcaCheck.pathHops[1] !== "orders-db-primary"
+    ) {
+      throw new Error(
+        `Expected shortest path ["payments-service", "orders-db-primary"], got ${JSON.stringify(simRcaCheck.pathHops)}`,
+      );
+    }
+    if (
+      !simRcaCheck.evidenceText ||
+      !simRcaCheck.evidenceText.includes("orders-db-primary")
+    ) {
+      throw new Error(
+        `Expected candidate evidence referencing simulated failure of orders-db-primary, got: ${simRcaCheck.evidenceText}`,
+      );
+    }
+
     await cdp.screenshot("16-rootlens-simulated-database-candidate.png");
 
     // Compare against recorded health analysis (should still report No Unhealthy Dependencies)
     await cdp.clickButtonByText("Compare against recorded health analysis", false);
-    await cdp.waitForText("No Unhealthy Dependencies");
+    await cdp.waitFor(
+      `document.querySelector('[data-testid="rca-analysis-summary"]')?.innerText?.includes("Recorded Resource Health") && Boolean(document.querySelector('[data-testid="rca-empty-candidates"]'))`,
+      "recorded-health RootLens comparison with zero unhealthy candidates",
+    );
+
+    const recordedRcaCheck = await cdp.eval(`(() => {
+      const summaryText = document.querySelector('[data-testid="rca-analysis-summary"]')?.innerText ?? '';
+      const investigatingText = document.querySelector('[data-testid="rca-investigating-target"]')?.innerText ?? '';
+      const emptyCardText = document.querySelector('[data-testid="rca-empty-candidates"]')?.innerText ?? '';
+      const candidateCardCount = document.querySelectorAll('section[aria-label="Ranked root cause candidates"] [data-testid^="rca-"]').length;
+      return { summaryText, investigatingText, emptyCardText, candidateCardCount };
+    })()`);
+
+    if (
+      !recordedRcaCheck.summaryText.includes("Recorded Resource Health") ||
+      recordedRcaCheck.summaryText.includes("Simulated Infrastructure Overlay")
+    ) {
+      throw new Error(
+        `Expected recorded-health comparison summary without simulation overlay, got: ${recordedRcaCheck.summaryText}`,
+      );
+    }
+    if (!recordedRcaCheck.investigatingText.includes("payments-service")) {
+      throw new Error(
+        `Expected recorded-health analysis to inspect payments-service, got: ${recordedRcaCheck.investigatingText}`,
+      );
+    }
+    if (
+      recordedRcaCheck.candidateCardCount !== 0 ||
+      !recordedRcaCheck.emptyCardText.includes("No Unhealthy Dependencies")
+    ) {
+      throw new Error(
+        `Expected zero candidate cards and No Unhealthy Dependencies, got count=${recordedRcaCheck.candidateCardCount}, text=${recordedRcaCheck.emptyCardText}`,
+      );
+    }
 
     // Recover simulation and confirm clean restoration
     console.log("Step E2: Recovering active simulation...");
