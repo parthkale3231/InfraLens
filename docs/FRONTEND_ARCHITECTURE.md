@@ -11,7 +11,7 @@ client/
 ├── index.html                  # Document shell + anti-flash theme bootstrap script
 ├── public/
 │   └── favicon.svg             # Crisp inline SVG favicon
-├── vite.config.ts              # React, Tailwind v4 plugin, @/ alias, /api dev proxy
+├── vite.config.ts              # React, Tailwind v4 plugin, Rolldown vendor chunking, @/ alias, /api proxy
 ├── vitest.config.ts            # jsdom test environment and setupFiles
 ├── tsconfig.app.json           # Production app TypeScript config (excludes tests)
 ├── tsconfig.test.json          # Test TypeScript config
@@ -25,16 +25,16 @@ client/
     │   ├── providers/          # AppProviders, ThemeProvider, LayoutPreferencesProvider, AuthSessionProvider
     │   └── router/             # Guest/Protected/Root routes (routes.tsx) + BrowserRouter wrapper
     ├── components/
-    │   ├── common/             # InfraLensLogo, PageHeader, SectionHeader, ThemeToggle
+    │   ├── common/             # PageHeader, MetricCard, ChartCard, DataTable, ConfirmDialog, ResponsiveDrawer, ResourceSelector, IncidentSelector
     │   ├── feedback/           # EmptyState, ErrorState, LoadingState
-    │   ├── layout/             # AppShell, AppHeader (+ AccountMenu), Sidebar, MobileNavDrawer, navigation
+    │   ├── layout/             # AppShell (+ ActiveSimulationBanner), AppHeader (+ AccountMenu), Sidebar, MobileNavDrawer, navigation
     │   └── ui/                 # Button, IconButton, Card, Badge, StatusBadge, inputs, Tooltip
     ├── features/               # Route modules (auth, overview, resources, topology, incidents, root-cause, simulations, settings, errors)
-    ├── hooks/                  # useTheme, useLayoutPreferences, useApiHealthQuery, useDocumentTitle
+    ├── hooks/                  # useTheme, useLayoutPreferences, useApiHealthQuery, useOwnerQueryKeyScope, useDocumentTitle
     ├── lib/
-    │   ├── api/                # Fetch wrapper (client.ts) + system endpoints (health.ts)
-    │   ├── query/              # TanStack Query client defaults & structured queryKeys
-    │   └── utils/              # cn(), safe localStorage wrapper, dateTime formatting
+    │   ├── api/                # Fetch wrapper (client.ts), friendly error translation (errorMessages.ts), system health (health.ts)
+    │   ├── query/              # TanStack Query client defaults & user-scoped queryKeys
+    │   └── utils/              # cn(), safe localStorage wrapper, dateTime formatting, formatters (USD/duration/labels)
     └── test/                   # Vitest setup (setup.ts) & renderApp() helper (excluded from prod build)
 ```
 
@@ -53,7 +53,7 @@ client/
 
 InfraLens keeps server state cleanly separated from local UI preferences:
 
-1. **Server state (`@tanstack/react-query`):** Configured in `client/src/lib/query/queryClient.ts` (`staleTime: 60s`, `gcTime: 5m`, `refetchOnWindowFocus: false`, selective retries excluding 4xx and aborted requests). Query cache keys are centralized in `client/src/lib/query/queryKeys.ts`.
+1. **Server state (`@tanstack/react-query`):** Configured in `client/src/lib/query/queryClient.ts` (`staleTime: 60s`, `gcTime: 5m`, `refetchOnWindowFocus: false`, selective retries excluding 4xx and aborted requests). Private workspace cache keys in `client/src/lib/query/queryKeys.ts` are explicitly scoped by authenticated `userId` (`useOwnerQueryKeyScope()`) and wiped on logout via `clearPrivateQueryCache()`.
 2. **Local UI preferences (`React Context` + `localStorage`):**
    - `ThemeProvider`: persists only `infralens.theme` (`"dark"` | `"light"`).
    - `LayoutPreferencesProvider`: persists only `infralens.sidebar.collapsed` (`"true"` | `"false"`).
@@ -77,7 +77,7 @@ InfraLens keeps server state cleanly separated from local UI preferences:
 
 - **Desktop (`md` and above):** Sticky left sidebar (`252px` expanded / `72px` compact icon rail with tooltips) + sticky header bar showing route breadcrumbs, backend API availability badge, and theme switcher.
 - **Mobile (`< md`):** Radix Dialog slide-over `MobileNavDrawer` triggered from the header hamburger button; supports Escape dismissal, focus management, explicit close controls, and automatic close after navigation.
-- **Lazy routes:** All feature views are lazily loaded with route-level `Suspense` (`LoadingState`) and guarded by `RouteErrorBoundary` plus a fallback `NotFoundPage`.
+- **Lazy routes:** All feature and detail views (`/overview`, `/resources`, `/resources/:id`, `/topology`, `/incidents`, `/incidents/:id`, `/root-cause`, `/simulations`, `/simulations/:id`, `/settings`) are lazily loaded with route-level `Suspense` (`LoadingState`), code-split via Rolldown vendor chunks, and guarded by `RouteErrorBoundary` plus `NotFoundPage`.
 
 ---
 
