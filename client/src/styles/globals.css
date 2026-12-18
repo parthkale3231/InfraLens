@@ -80,6 +80,31 @@
   }
 }
 
+.react-flow__controls {
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: var(--shadow-elevated);
+}
+
+.react-flow__controls-button {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border-bottom-color: var(--border-subtle);
+}
+
+.react-flow__controls-button:hover {
+  background-color: var(--bg-elevated);
+}
+
+.react-flow__controls-button svg {
+  fill: currentColor;
+}
+
+.react-flow__minimap {
+  box-shadow: var(--shadow-elevated);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
