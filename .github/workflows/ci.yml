@@ -54,8 +54,8 @@ jobs:
       - name: Prettier validation
         run: npm run format:check
 
-      - name: Automated server tests
-        run: npm run test -w server
+      - name: Automated workspace tests
+        run: npm run test
 
       - name: Production build
         run: npm run build
