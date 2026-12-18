@@ -27,25 +27,27 @@ Automated tests never require `server/.env` and never connect to MongoDB Atlas:
 
 ## 3. Test Suites
 
-| Suite                                                | Type        | Coverage                                                                                                                         |
-| ---------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `server/tests/unit/appError.test.ts`                 | Unit        | `AppError` inheritance, readonly fields, stack trace                                                                             |
-| `server/tests/unit/apiResponse.test.ts`              | Unit        | `sendSuccess<T>()`, `sendError()`, ISO timestamps, 204 empty body                                                                |
-| `server/tests/unit/envIsolation.test.ts`             | Unit        | Controlled test env values and `dotenv.config()` suppression                                                                     |
-| `server/tests/unit/health.service.test.ts`           | Unit        | Readiness states, ping timeouts, concurrency coalescing, stalled-ping guard, shutdown check                                      |
-| `server/tests/unit/lifecycle.service.test.ts`        | Unit        | `SIGTERM`/`SIGINT`, idempotency, draining order, server/DB errors, forced timeout, timer/listener cleanup                        |
-| `server/tests/integration/errorHandling.test.ts`     | Integration | Health check, 404, malformed JSON (`400`), oversized payload (`413`), unsupported charset (`415`), error mapping & log redaction |
-| `server/tests/integration/health.test.ts`            | Integration | `/api/v1/health`, `/live`, `/ready`, `Cache-Control: no-store`, timeout & rejection safety                                       |
-| `server/tests/integration/lifecycle.test.ts`         | Integration | Readiness `503` during shutdown, active HTTP request draining before DB disconnect, idempotent disconnect                        |
-| `server/tests/integration/database.test.ts`          | Integration | Real `MongoMemoryServer` connect, ping, `/ready` `200`/`503`, CRUD, disconnect, `/live` `200`, reconnect                         |
-| `client/src/lib/utils/dateTime.test.ts`              | Unit        | Timezone-aware `Intl.DateTimeFormat`/`Intl.RelativeTimeFormat` formatting and invalid timestamp fallback                         |
-| `client/src/lib/utils/dateTime.test.ts`              | Unit        | Timezone-aware `Intl.DateTimeFormat`/`Intl.RelativeTimeFormat` formatting and invalid timestamp fallback                         |
-| `client/src/lib/api/client.test.ts`                  | Unit        | API base URL resolution, `credentials: "include"`, `X-Requested-With`, error envelopes, `401` handling, aborts, network errors   |
-| `client/src/hooks/useApiHealthQuery.test.tsx`        | Unit        | Health query success/unavailable states, TanStack Query retry policy (`shouldRetryQuery`)                                        |
-| `client/src/components/ui/DesignSystem.test.tsx`     | Component   | `Button` variants/loading/disabled, `StatusBadge` labels/icons, `EmptyState`, `LoadingState`, interactive `ErrorState`           |
-| `client/src/components/layout/AppShell.test.tsx`     | Component   | Dark default theme, theme toggle persistence, sidebar collapse persistence, mobile drawer/Escape, active links, header API state |
-| `client/src/features/settings/SettingsPage.test.tsx` | Component   | Theme radio group switching and sidebar layout preference reset                                                                  |
-| `client/src/app/router/AppRouter.test.tsx`           | Routing     | `/` -> `/overview` redirect, live health card formatting, unknown route 404 recovery, `RouteErrorBoundary` fallback, lazy routes |
+| Suite                                                  | Type        | Coverage                                                                                                                         |
+| ------------------------------------------------------ | ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `server/tests/unit/appError.test.ts`                   | Unit        | `AppError` inheritance, readonly fields, stack trace                                                                             |
+| `server/tests/unit/apiResponse.test.ts`                | Unit        | `sendSuccess<T>()`, `sendError()`, ISO timestamps, 204 empty body                                                                |
+| `server/tests/unit/envIsolation.test.ts`               | Unit        | Controlled test env values and `dotenv.config()` suppression                                                                     |
+| `server/tests/unit/health.service.test.ts`             | Unit        | Readiness states, ping timeouts, concurrency coalescing, stalled-ping guard, shutdown check                                      |
+| `server/tests/unit/lifecycle.service.test.ts`          | Unit        | `SIGTERM`/`SIGINT`, idempotency, draining order, server/DB errors, forced timeout, timer/listener cleanup                        |
+| `server/tests/integration/errorHandling.test.ts`       | Integration | Health check, 404, malformed JSON (`400`), oversized payload (`413`), unsupported charset (`415`), error mapping & log redaction |
+| `server/tests/integration/health.test.ts`              | Integration | `/api/v1/health`, `/live`, `/ready`, `Cache-Control: no-store`, timeout & rejection safety                                       |
+| `server/tests/integration/lifecycle.test.ts`           | Integration | Readiness `503` during shutdown, active HTTP request draining before DB disconnect, idempotent disconnect                        |
+| `server/tests/integration/database.test.ts`            | Integration | Real `MongoMemoryServer` connect, ping, `/ready` `200`/`503`, CRUD, disconnect, `/live` `200`, reconnect                         |
+| `client/src/lib/utils/dateTime.test.ts`                | Unit        | Timezone-aware `Intl.DateTimeFormat`/`Intl.RelativeTimeFormat` formatting and invalid timestamp fallback                         |
+| `client/src/lib/api/client.test.ts`                    | Unit        | API client base URL, cookies, CSRF headers, 429 retry rules, response-read abort/error normalization, session epoch 401 safety   |
+| `client/src/hooks/useApiHealthQuery.test.tsx`          | Unit        | Health query success/unavailable states, TanStack Query retry policy (`shouldRetryQuery`)                                        |
+| `client/src/components/ui/DesignSystem.test.tsx`       | Component   | `Button` variants/loading/disabled, `StatusBadge` labels/icons, `EmptyState`, `LoadingState`, interactive `ErrorState`           |
+| `client/src/components/layout/AppShell.test.tsx`       | Component   | Dark default theme, theme toggle persistence, sidebar collapse persistence, mobile drawer/Escape, active links, header API state |
+| `client/src/features/settings/SettingsPage.test.tsx`   | Component   | Authenticated profile card, logout trigger, theme radio group switching, and sidebar preference reset                            |
+| `client/src/features/auth/pages/LoginPage.test.tsx`    | Component   | Login validation, password visibility toggle, credentials error handling, 429 rate-limit, network error, duplicate click guard   |
+| `client/src/features/auth/pages/RegisterPage.test.tsx` | Component   | Name/email/password validation, 12-128 char rules, confirm match, confirmPassword stripping, 409 duplicate email, auto-login     |
+| `client/src/features/auth/SessionManagement.test.tsx`  | Routing     | Session loading/restoration, `/auth/me` error retry, `ProtectedRoute`/`GuestRoute`, safe redirects, logout & cache isolation     |
+| `client/src/app/router/AppRouter.test.tsx`             | Routing     | Authenticated `/` -> `/overview` redirect, compact status bar, unknown route 404 recovery, `RouteErrorBoundary`, lazy routes     |
 
 ---
 
