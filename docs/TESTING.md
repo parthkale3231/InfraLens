@@ -6,11 +6,10 @@ This guide documents how automated tests, environment isolation, and CI quality 
 
 ## 1. Test Stack
 
-- **Test Runner:** Vitest (`server/vitest.config.ts`)
-- **HTTP Assertions:** Supertest
-- **Isolated Database:** `mongodb-memory-server` (ephemeral local `mongod` binary on dynamically allocated loopback ports)
-- **Type Checking:** Strict TypeScript (`server/tsconfig.test.json` with `noEmit: true`)
-- **Linting & Formatting:** ESLint (`eslint.config.mjs`) and Prettier (`.prettierrc`)
+- **Backend Runner:** Vitest (`server/vitest.config.ts`) + Supertest + `mongodb-memory-server`
+- **Frontend Runner:** Vitest (`client/vitest.config.ts`) + `jsdom` + React Testing Library (`@testing-library/react`, `@testing-library/user-event`, `@testing-library/jest-dom`)
+- **Type Checking:** Strict TypeScript (`server/tsconfig.test.json`, `client/tsconfig.test.json`, both excluded from production build output)
+- **Linting & Formatting:** ESLint (`eslint.config.mjs`, `client/eslint.config.js`) and Prettier (`.prettierrc`)
 
 ---
 
@@ -27,27 +26,36 @@ Automated tests never require `server/.env` and never connect to MongoDB Atlas:
 
 ## 3. Test Suites
 
-| Suite                                            | Type        | Coverage                                                                                                                         |
-| ------------------------------------------------ | ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `server/tests/unit/appError.test.ts`             | Unit        | `AppError` inheritance, readonly fields, stack trace                                                                             |
-| `server/tests/unit/apiResponse.test.ts`          | Unit        | `sendSuccess<T>()`, `sendError()`, ISO timestamps, 204 empty body                                                                |
-| `server/tests/unit/envIsolation.test.ts`         | Unit        | Controlled test env values and `dotenv.config()` suppression                                                                     |
-| `server/tests/unit/health.service.test.ts`       | Unit        | Readiness states, ping timeouts, concurrency coalescing, stalled-ping guard, shutdown check                                      |
-| `server/tests/unit/lifecycle.service.test.ts`    | Unit        | `SIGTERM`/`SIGINT`, idempotency, draining order, server/DB errors, forced timeout, timer/listener cleanup                        |
-| `server/tests/integration/errorHandling.test.ts` | Integration | Health check, 404, malformed JSON (`400`), oversized payload (`413`), unsupported charset (`415`), error mapping & log redaction |
-| `server/tests/integration/health.test.ts`        | Integration | `/api/v1/health`, `/live`, `/ready`, `Cache-Control: no-store`, timeout & rejection safety                                       |
-| `server/tests/integration/lifecycle.test.ts`     | Integration | Readiness `503` during shutdown, active HTTP request draining before DB disconnect, idempotent disconnect                        |
-| `server/tests/integration/database.test.ts`      | Integration | Real `MongoMemoryServer` connect, ping, `/ready` `200`/`503`, CRUD, disconnect, `/live` `200`, reconnect                         |
+| Suite                                                | Type        | Coverage                                                                                                                         |
+| ---------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `server/tests/unit/appError.test.ts`                 | Unit        | `AppError` inheritance, readonly fields, stack trace                                                                             |
+| `server/tests/unit/apiResponse.test.ts`              | Unit        | `sendSuccess<T>()`, `sendError()`, ISO timestamps, 204 empty body                                                                |
+| `server/tests/unit/envIsolation.test.ts`             | Unit        | Controlled test env values and `dotenv.config()` suppression                                                                     |
+| `server/tests/unit/health.service.test.ts`           | Unit        | Readiness states, ping timeouts, concurrency coalescing, stalled-ping guard, shutdown check                                      |
+| `server/tests/unit/lifecycle.service.test.ts`        | Unit        | `SIGTERM`/`SIGINT`, idempotency, draining order, server/DB errors, forced timeout, timer/listener cleanup                        |
+| `server/tests/integration/errorHandling.test.ts`     | Integration | Health check, 404, malformed JSON (`400`), oversized payload (`413`), unsupported charset (`415`), error mapping & log redaction |
+| `server/tests/integration/health.test.ts`            | Integration | `/api/v1/health`, `/live`, `/ready`, `Cache-Control: no-store`, timeout & rejection safety                                       |
+| `server/tests/integration/lifecycle.test.ts`         | Integration | Readiness `503` during shutdown, active HTTP request draining before DB disconnect, idempotent disconnect                        |
+| `server/tests/integration/database.test.ts`          | Integration | Real `MongoMemoryServer` connect, ping, `/ready` `200`/`503`, CRUD, disconnect, `/live` `200`, reconnect                         |
+| `client/src/lib/utils/dateTime.test.ts`              | Unit        | Timezone-aware `Intl.DateTimeFormat`/`Intl.RelativeTimeFormat` formatting and invalid timestamp fallback                         |
+| `client/src/lib/utils/dateTime.test.ts`              | Unit        | Timezone-aware `Intl.DateTimeFormat`/`Intl.RelativeTimeFormat` formatting and invalid timestamp fallback                         |
+| `client/src/lib/api/client.test.ts`                  | Unit        | API base URL resolution, `credentials: "include"`, `X-Requested-With`, error envelopes, `401` handling, aborts, network errors   |
+| `client/src/hooks/useApiHealthQuery.test.tsx`        | Unit        | Health query success/unavailable states, TanStack Query retry policy (`shouldRetryQuery`)                                        |
+| `client/src/components/ui/DesignSystem.test.tsx`     | Component   | `Button` variants/loading/disabled, `StatusBadge` labels/icons, `EmptyState`, `LoadingState`, interactive `ErrorState`           |
+| `client/src/components/layout/AppShell.test.tsx`     | Component   | Dark default theme, theme toggle persistence, sidebar collapse persistence, mobile drawer/Escape, active links, header API state |
+| `client/src/features/settings/SettingsPage.test.tsx` | Component   | Theme radio group switching and sidebar layout preference reset                                                                  |
+| `client/src/app/router/AppRouter.test.tsx`           | Routing     | `/` -> `/overview` redirect, live health card formatting, unknown route 404 recovery, `RouteErrorBoundary` fallback, lazy routes |
 
 ---
 
 ## 4. Running Checks Locally
 
 ```bash
-# Run server test suite
+# Run workspace tests
 npm run test -w server
+npm run test -w client
 
-# Run tests from repository root
+# Run all workspace test suites from repository root
 npm test
 
 # Individual quality gates
@@ -72,7 +80,7 @@ npm run verify
 4. `npm run typecheck`
 5. `npm run lint`
 6. `npm run format:check`
-7. `npm run test -w server`
+7. `npm run test` (runs both server and client workspace test suites)
 8. `npm run build`
 
 CI runs with `permissions: contents: read` and requires zero repository secrets or Atlas credentials.

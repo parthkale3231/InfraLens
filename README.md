@@ -67,7 +67,7 @@ npm run dev
 | npm run build     | Build all workspaces                         |
 | npm run lint      | Run ESLint                                   |
 | npm run typecheck | Validate TypeScript                          |
-| npm test          | Run automated backend tests                  |
+| npm test          | Run automated backend and client tests       |
 | npm run format    | Format source files                          |
 | npm run verify    | Run typecheck, lint, format, test, and build |
 
@@ -82,6 +82,7 @@ npm run dev
 - [Authorization & Ownership Architecture](docs/AUTHORIZATION.md)
 - [Health Checks](docs/HEALTH_CHECKS.md)
 - [Graceful Shutdown & Lifecycle](docs/GRACEFUL_SHUTDOWN.md)
+- [Frontend Architecture](docs/FRONTEND_ARCHITECTURE.md)
 - [Testing & CI Verification](docs/TESTING.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 
