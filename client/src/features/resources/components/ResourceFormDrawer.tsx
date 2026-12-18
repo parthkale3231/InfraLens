@@ -231,7 +231,10 @@ function ResourceFormDrawerContent({
       region: values.region,
       status: values.status,
       monthlyCostUsd,
-      ...(trimmedDescription ? { description: trimmedDescription } : {}),
+      // Send an explicit empty string on PATCH so users can clear stored descriptions.
+      ...(isEditing || trimmedDescription.length > 0
+        ? { description: trimmedDescription }
+        : {}),
       tags: values.tags,
       metadata,
     };

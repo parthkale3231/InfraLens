@@ -189,6 +189,7 @@ describe("ResourcesPage and CRUD flows", () => {
         monthlyCostUsd: "45.50",
       });
     });
+    expect(createdPayload).not.toHaveProperty("description");
 
     // Trigger Delete Resource -> expects RESOURCE_HAS_DEPENDENCIES Topology recovery link
     await user.click(screen.getByRole("button", { name: "Delete checkout-api" }));
@@ -200,5 +201,142 @@ describe("ResourcesPage and CRUD flows", () => {
     expect(
       screen.getByRole("link", { name: /Open Topology to disconnect dependency edges/i }),
     ).toHaveAttribute("href", `/topology?resourceId=${SAMPLE_RESOURCE.id}`);
+  });
+
+  it("handles optional creation, whitespace normalization, and explicit PATCH clearing for resource descriptions", async () => {
+    const user = userEvent.setup();
+    const postPayloads: Array<Record<string, unknown>> = [];
+    const patchPayloads: Array<Record<string, unknown>> = [];
+
+    let storedResource: Record<string, unknown> = {
+      ...SAMPLE_RESOURCE,
+      description: "Initial checkout service",
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const method = (init?.method ?? "GET").toUpperCase();
+
+        if (url.endsWith("/auth/me")) {
+          return okEnvelope({ user: TEST_AUTH_USER });
+        }
+        if (url.includes("/resources/stats")) {
+          return okEnvelope({
+            totalResources: 1,
+            healthyResources: 1,
+            warningResources: 0,
+            criticalResources: 0,
+            unknownResources: 0,
+            healthPercentage: 100,
+            monthlyCostUsd: "299.99",
+            annualCostUsd: "3599.88",
+            byProvider: { AWS: 1 },
+            byEnvironment: { PRODUCTION: 1 },
+            byType: { API_SERVICE: 1 },
+          });
+        }
+        if (url.includes("/simulations/active")) {
+          return okEnvelope({ simulation: null, overlay: null });
+        }
+        if (url.includes(`/resources/${SAMPLE_RESOURCE.id}`) && method === "PATCH") {
+          const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+          patchPayloads.push(body);
+          storedResource = {
+            ...storedResource,
+            ...body,
+            updatedAt: "2026-12-18T11:00:00.000Z",
+          };
+          return okEnvelope({ resource: storedResource });
+        }
+        if (url.includes("/resources") && method === "POST") {
+          const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+          postPayloads.push(body);
+          return okEnvelope(
+            {
+              resource: {
+                ...SAMPLE_RESOURCE,
+                id: `65f1a2b3c4d5e6f7a8b9c70${postPayloads.length}`,
+                ...body,
+              },
+            },
+            201,
+          );
+        }
+        if (url.includes("/resources")) {
+          return okEnvelope({
+            resources: [storedResource],
+            pagination: {
+              page: 1,
+              limit: 12,
+              total: 1,
+              totalPages: 1,
+              hasNextPage: false,
+              hasPreviousPage: false,
+            },
+          });
+        }
+
+        return okEnvelope(null);
+      }),
+    );
+
+    renderApp({ initialEntries: ["/resources"], seedUser: TEST_AUTH_USER });
+
+    await waitFor(() => {
+      expect(screen.getAllByText("checkout-api").length).toBeGreaterThan(0);
+    });
+
+    // 1. Whitespace-only description during creation omits optional description field.
+    await user.click(screen.getByRole("button", { name: /Add Resource/i }));
+    await user.type(screen.getByLabelText("Resource Name"), "queue-consumer");
+    await user.type(screen.getByLabelText("Description (optional)"), "    ");
+    await user.click(screen.getByRole("button", { name: "Create Resource" }));
+
+    await waitFor(() => {
+      expect(postPayloads).toHaveLength(1);
+    });
+    expect(postPayloads[0]).not.toHaveProperty("description");
+
+    // 2. Updating an existing description trims surrounding whitespace cleanly in PATCH payload.
+    await user.click(screen.getByRole("button", { name: "Edit checkout-api" }));
+    const editDescInput = screen.getByLabelText("Description (optional)");
+    expect(editDescInput).toHaveValue("Initial checkout service");
+    await user.clear(editDescInput);
+    await user.type(editDescInput, "  Handles primary checkout traffic  ");
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => {
+      expect(patchPayloads).toHaveLength(1);
+    });
+    expect(patchPayloads[0]).toMatchObject({
+      description: "Handles primary checkout traffic",
+    });
+
+    // 3. Clearing an existing description explicitly sends empty string in PATCH payload.
+    await user.click(screen.getByRole("button", { name: "Edit checkout-api" }));
+    const clearDescInput = screen.getByLabelText("Description (optional)");
+    expect(clearDescInput).toHaveValue("Handles primary checkout traffic");
+    await user.clear(clearDescInput);
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => {
+      expect(patchPayloads).toHaveLength(2);
+    });
+    expect(patchPayloads[1]).toHaveProperty("description", "");
+
+    // Verify reopened edit form reflects persisted empty description after refetch.
+    await user.click(screen.getByRole("button", { name: "Edit checkout-api" }));
+    expect(screen.getByLabelText("Description (optional)")).toHaveValue("");
+
+    // 4. Whitespace-only edit also normalizes to explicit empty string "" in PATCH payload.
+    await user.type(screen.getByLabelText("Description (optional)"), "   ");
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => {
+      expect(patchPayloads).toHaveLength(3);
+    });
+    expect(patchPayloads[2]).toHaveProperty("description", "");
   });
 });
