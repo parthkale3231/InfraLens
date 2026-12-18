@@ -20,8 +20,8 @@ export function RootCausePage() {
 
       <EmptyState
         icon={Radar}
-        title="RootLens analysis requires workspace access"
-        description="Sign in to trace dependency paths, evaluate degraded upstream services, and inspect prioritized troubleshooting checks."
+        title="RootLens workspace ready"
+        description="Dependency path tracing and ranked failure candidate reports for your infrastructure will appear here."
         action={
           <Button asChild variant="secondary" size="sm">
             <Link to={APP_ROUTES.overview}>

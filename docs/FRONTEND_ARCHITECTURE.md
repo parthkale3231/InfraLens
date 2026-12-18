@@ -22,14 +22,14 @@ client/
     │   ├── tokens.css          # Dark/light semantic CSS variables
     │   └── globals.css         # Tailwind v4 @theme bindings & base accessibility rules
     ├── app/
-    │   ├── providers/          # AppProviders, ThemeProvider, LayoutPreferencesProvider
-    │   └── router/             # Lazy routes (routes.tsx) + BrowserRouter wrapper
+    │   ├── providers/          # AppProviders, ThemeProvider, LayoutPreferencesProvider, AuthSessionProvider
+    │   └── router/             # Guest/Protected/Root routes (routes.tsx) + BrowserRouter wrapper
     ├── components/
     │   ├── common/             # InfraLensLogo, PageHeader, SectionHeader, ThemeToggle
     │   ├── feedback/           # EmptyState, ErrorState, LoadingState
-    │   ├── layout/             # AppShell, AppHeader, Sidebar, MobileNavDrawer, navigation
+    │   ├── layout/             # AppShell, AppHeader (+ AccountMenu), Sidebar, MobileNavDrawer, navigation
     │   └── ui/                 # Button, IconButton, Card, Badge, StatusBadge, inputs, Tooltip
-    ├── features/               # Route modules (overview, resources, topology, incidents, root-cause, simulations, settings, errors)
+    ├── features/               # Route modules (auth, overview, resources, topology, incidents, root-cause, simulations, settings, errors)
     ├── hooks/                  # useTheme, useLayoutPreferences, useApiHealthQuery, useDocumentTitle
     ├── lib/
     │   ├── api/                # Fetch wrapper (client.ts) + system endpoints (health.ts)

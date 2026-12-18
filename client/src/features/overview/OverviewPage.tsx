@@ -3,7 +3,6 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
-  Lock,
   RefreshCw,
   Server,
   Terminal,
@@ -208,17 +207,6 @@ export function OverviewPage() {
             </CardContent>
           </Card>
         )}
-
-        <div className="flex items-start gap-2.5 rounded-xl border border-border-subtle bg-surface/75 px-4 py-3 text-[13px] text-foreground-secondary">
-          <Lock aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-          <p className="min-w-0 leading-relaxed">
-            <span className="font-medium text-foreground">
-              Sign in required for workspace data.
-            </span>{" "}
-            Inventory, topology, incidents, RootLens analysis, and simulations unlock with
-            an authenticated session.
-          </p>
-        </div>
       </section>
 
       <section aria-labelledby="modules-heading" className="space-y-3">

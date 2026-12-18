@@ -11,6 +11,7 @@ import { ThemeToggle } from "@/components/common/ThemeToggle.tsx";
 import { Badge } from "@/components/ui/Badge.tsx";
 import { IconButton } from "@/components/ui/IconButton.tsx";
 import { Tooltip } from "@/components/ui/Tooltip.tsx";
+import { AccountMenu } from "@/features/auth/components/AccountMenu.tsx";
 import { useApiHealthQuery } from "@/hooks/useApiHealthQuery.ts";
 import { useLayoutPreferences } from "@/hooks/useLayoutPreferences.ts";
 import { findRouteMeta } from "./navigation.ts";
@@ -130,8 +131,7 @@ export function AppHeader({ mobileMenuOpen, onOpenMobileMenu }: AppHeaderProps) 
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
         {renderApiStatusBadge()}
         <ThemeToggle />
-        {/* Reserved slot for authenticated user controls */}
-        <div id="header-auth-slot" className="hidden" aria-hidden="true" />
+        <AccountMenu />
       </div>
     </header>
   );

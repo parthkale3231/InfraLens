@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
+import { advanceSessionEpoch, setUnauthorizedHandler } from "@/lib/api/client.ts";
 
 class MockResizeObserver {
   observe(): void {}
@@ -32,6 +33,8 @@ beforeEach(() => {
   document.documentElement.classList.remove("dark", "light");
   document.documentElement.style.colorScheme = "";
   document.title = "";
+  advanceSessionEpoch();
+  setUnauthorizedHandler(null);
 });
 
 afterEach(() => {

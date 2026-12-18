@@ -20,8 +20,8 @@ export function SimulationsPage() {
 
       <EmptyState
         icon={Zap}
-        title="Simulation workspace unavailable"
-        description="Sign in to trigger controlled resource failure scenarios, inspect affected dependency paths, and run recovery drills."
+        title="No failure simulations active"
+        description="Non-destructive failure drills and simulated blast-radius analysis views for your workspace will appear here."
         action={
           <Button asChild variant="secondary" size="sm">
             <Link to={APP_ROUTES.overview}>

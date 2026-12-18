@@ -20,8 +20,8 @@ export function ResourcesPage() {
 
       <EmptyState
         icon={Server}
-        title="No resources visible"
-        description="Sign in to view registered infrastructure resources, filter by environment, and review estimated monthly costs."
+        title="No infrastructure resources yet"
+        description="Cloud resources registered to your workspace will appear here once inventory management views are connected."
         action={
           <Button asChild variant="secondary" size="sm">
             <Link to={APP_ROUTES.overview}>

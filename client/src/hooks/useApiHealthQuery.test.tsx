@@ -37,6 +37,15 @@ describe("useApiHealthQuery and query retry policy", () => {
     expect(
       shouldRetryQuery(
         0,
+        new ApiClientError("Rate Limited", {
+          statusCode: 429,
+          code: "RATE_LIMIT_EXCEEDED",
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      shouldRetryQuery(
+        0,
         new ApiClientError("Server Error", {
           statusCode: 503,
           code: "SERVICE_UNAVAILABLE",

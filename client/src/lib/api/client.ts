@@ -40,17 +40,54 @@ export class ApiClientError extends Error {
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD";
 
+export type UnauthorizedHandler = (error: ApiClientError) => void;
+
 export interface ApiRequestOptions {
   method?: HttpMethod;
   body?: unknown;
   headers?: Record<string, string>;
   signal?: AbortSignal;
   baseUrl?: string;
-  onUnauthorized?: (error: ApiClientError) => void;
+  onUnauthorized?: UnauthorizedHandler;
+  /** Disables global session-expired handling for auth endpoints such as /auth/login and /auth/me. */
+  suppressUnauthorizedHandler?: boolean;
 }
 
 const MUTATING_METHODS = new Set<HttpMethod>(["POST", "PUT", "PATCH", "DELETE"]);
 const NO_BODY_STATUS_CODES = new Set([204, 205, 304]);
+
+let currentSessionEpoch = 0;
+let registeredUnauthorizedHandler: UnauthorizedHandler | null = null;
+
+/**
+ * Advances the session epoch when auth identity transitions (login, register,
+ * logout, or confirmed session loss) so stale in-flight 401 responses cannot
+ * invalidate a newer session.
+ */
+export function advanceSessionEpoch(): number {
+  currentSessionEpoch += 1;
+  return currentSessionEpoch;
+}
+
+export function getSessionEpoch(): number {
+  return currentSessionEpoch;
+}
+
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): () => void {
+  registeredUnauthorizedHandler = handler;
+  return () => {
+    if (registeredUnauthorizedHandler === handler) {
+      registeredUnauthorizedHandler = null;
+    }
+  };
+}
+
+export function isAbortError(error: unknown): boolean {
+  if (error instanceof ApiClientError) {
+    return error.isAborted;
+  }
+  return error instanceof DOMException && error.name === "AbortError";
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -62,6 +99,43 @@ function isAbortException(error: unknown, signal?: AbortSignal): boolean {
   }
 
   return error instanceof DOMException && error.name === "AbortError";
+}
+
+function normalizeTransportError(error: unknown, signal?: AbortSignal): ApiClientError {
+  if (isAbortException(error, signal)) {
+    return new ApiClientError("Request was aborted", {
+      statusCode: 0,
+      code: "REQUEST_ABORTED",
+      isAborted: true,
+    });
+  }
+
+  return new ApiClientError("Unable to reach InfraLens API", {
+    statusCode: 0,
+    code: "NETWORK_ERROR",
+    isNetworkError: true,
+  });
+}
+
+function notifyUnauthorizedIfApplicable(
+  err: ApiClientError,
+  options: ApiRequestOptions,
+  requestEpoch: number,
+): void {
+  if (err.statusCode !== 401) {
+    return;
+  }
+
+  // Ignore stale 401s originating before an auth state transition.
+  if (requestEpoch !== currentSessionEpoch) {
+    return;
+  }
+
+  options.onUnauthorized?.(err);
+
+  if (!options.suppressUnauthorizedHandler) {
+    registeredUnauthorizedHandler?.(err);
+  }
 }
 
 export function resolveApiBaseUrl(overrideBaseUrl?: string): string {
@@ -111,6 +185,7 @@ async function executeFetch<T>(
   const method = options.method ?? "GET";
   const baseUrl = resolveApiBaseUrl(options.baseUrl);
   const url = buildRequestUrl(path, baseUrl);
+  const requestEpoch = currentSessionEpoch;
 
   const headers: Record<string, string> = {
     Accept: "application/json",
@@ -143,45 +218,35 @@ async function executeFetch<T>(
       signal: options.signal,
     });
   } catch (error: unknown) {
-    if (isAbortException(error, options.signal)) {
-      throw new ApiClientError("Request was aborted", {
-        statusCode: 0,
-        code: "REQUEST_ABORTED",
-        isAborted: true,
-      });
-    }
-
-    throw new ApiClientError("Unable to reach InfraLens API", {
-      statusCode: 0,
-      code: "NETWORK_ERROR",
-      isNetworkError: true,
-    });
+    throw normalizeTransportError(error, options.signal);
   }
 
   if (NO_BODY_STATUS_CODES.has(response.status)) {
     if (!response.ok) {
       const err = new ApiClientError(`Request failed with HTTP ${response.status}`, {
         statusCode: response.status,
-        code: "HTTP_ERROR",
+        code: response.status === 401 ? "UNAUTHORIZED" : "HTTP_ERROR",
       });
-      if (err.statusCode === 401) {
-        options.onUnauthorized?.(err);
-      }
+      notifyUnauthorizedIfApplicable(err, options, requestEpoch);
       throw err;
     }
     return undefined as T;
   }
 
-  const rawText = await response.text();
+  let rawText: string;
+  try {
+    rawText = await response.text();
+  } catch (error: unknown) {
+    throw normalizeTransportError(error, options.signal);
+  }
+
   if (rawText.trim().length === 0) {
     if (!response.ok) {
       const err = new ApiClientError(`Request failed with HTTP ${response.status}`, {
         statusCode: response.status,
         code: response.status === 401 ? "UNAUTHORIZED" : "HTTP_ERROR",
       });
-      if (err.statusCode === 401) {
-        options.onUnauthorized?.(err);
-      }
+      notifyUnauthorizedIfApplicable(err, options, requestEpoch);
       throw err;
     }
     return undefined as T;
@@ -191,17 +256,22 @@ async function executeFetch<T>(
   try {
     parsed = JSON.parse(rawText);
   } catch {
-    throw new ApiClientError("Received non-JSON response from API server", {
-      statusCode: response.status,
-      code: "INVALID_RESPONSE",
-    });
+    const err = new ApiClientError(
+      response.status === 401
+        ? "Authentication required"
+        : "Received non-JSON response from API server",
+      {
+        statusCode: response.status,
+        code: response.status === 401 ? "UNAUTHORIZED" : "INVALID_RESPONSE",
+      },
+    );
+    notifyUnauthorizedIfApplicable(err, options, requestEpoch);
+    throw err;
   }
 
   if (!response.ok) {
     const clientError = parseErrorEnvelope(parsed, response.status);
-    if (clientError.statusCode === 401) {
-      options.onUnauthorized?.(clientError);
-    }
+    notifyUnauthorizedIfApplicable(clientError, options, requestEpoch);
     throw clientError;
   }
 

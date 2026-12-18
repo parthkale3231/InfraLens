@@ -3,23 +3,44 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SIDEBAR_STORAGE_KEY } from "@/app/providers/layoutPreferencesContext.ts";
 import { THEME_STORAGE_KEY } from "@/app/providers/themeContext.ts";
-import { renderApp } from "@/test/renderWithProviders.tsx";
+import { renderApp, TEST_AUTH_USER } from "@/test/renderWithProviders.tsx";
 
-function stubHealthSuccess(): void {
+function mockWorkspaceFetch({ healthOk = true }: { healthOk?: boolean } = {}): void {
   vi.stubGlobal(
     "fetch",
-    vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          success: true,
-          message: "InfraLens API is running",
-          environment: "development",
-          timestamp: "2026-01-01T00:00:00.000Z",
-          uptime: 95,
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    ),
+    vi.fn<typeof fetch>().mockImplementation((input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/auth/me")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              message: "Current user retrieved",
+              data: { user: TEST_AUTH_USER },
+              timestamp: "2026-01-01T00:00:00.000Z",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+
+      if (!healthOk) {
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
+
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            success: true,
+            message: "InfraLens API is running",
+            environment: "development",
+            timestamp: "2026-01-01T00:00:00.000Z",
+            uptime: 95,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    }),
   );
 }
 
@@ -29,7 +50,7 @@ describe("AppShell layout, theme persistence, and API connectivity indicator", (
   });
 
   it("applies dark theme by default and persists theme toggle changes", async () => {
-    stubHealthSuccess();
+    mockWorkspaceFetch();
     const user = userEvent.setup();
 
     const firstMount = renderApp({ initialEntries: ["/overview"] });
@@ -38,7 +59,7 @@ describe("AppShell layout, theme persistence, and API connectivity indicator", (
       expect(document.documentElement.dataset.theme).toBe("dark");
     });
 
-    const toggleButton = screen.getByTestId("theme-toggle");
+    const toggleButton = await screen.findByTestId("theme-toggle");
     expect(toggleButton).toHaveAttribute("aria-pressed", "true");
     await user.click(toggleButton);
 
@@ -58,11 +79,11 @@ describe("AppShell layout, theme persistence, and API connectivity indicator", (
   });
 
   it("exposes a single desktop sidebar toggle and persists collapse state across reloads", async () => {
-    stubHealthSuccess();
+    mockWorkspaceFetch();
     const user = userEvent.setup();
 
     const firstMount = renderApp({ initialEntries: ["/overview"] });
-    const sidebar = screen.getByRole("complementary", {
+    const sidebar = await screen.findByRole("complementary", {
       name: "Primary workspace navigation",
     });
 
@@ -84,21 +105,22 @@ describe("AppShell layout, theme persistence, and API connectivity indicator", (
     firstMount.unmount();
 
     renderApp({ initialEntries: ["/overview"] });
-    expect(
-      screen.getByRole("complementary", { name: "Primary workspace navigation" }),
-    ).toHaveAttribute("data-collapsed", "true");
+    const reloadedSidebar = await screen.findByRole("complementary", {
+      name: "Primary workspace navigation",
+    });
+    expect(reloadedSidebar).toHaveAttribute("data-collapsed", "true");
 
     await user.click(screen.getByTestId("header-sidebar-toggle"));
     expect(localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBe("false");
   });
 
   it("opens mobile navigation drawer, closes on Escape, and closes on route navigation", async () => {
-    stubHealthSuccess();
+    mockWorkspaceFetch();
     const user = userEvent.setup();
 
     renderApp({ initialEntries: ["/overview"] });
 
-    await user.click(screen.getByTestId("mobile-nav-trigger"));
+    await user.click(await screen.findByTestId("mobile-nav-trigger"));
     const drawerNav = await screen.findByRole("navigation", {
       name: "Mobile workspace navigation",
     });
@@ -128,12 +150,12 @@ describe("AppShell layout, theme persistence, and API connectivity indicator", (
   });
 
   it("marks the active navigation item cleanly across route transitions", async () => {
-    stubHealthSuccess();
+    mockWorkspaceFetch();
     const user = userEvent.setup();
 
     renderApp({ initialEntries: ["/overview"] });
 
-    const sidebar = screen.getByRole("complementary", {
+    const sidebar = await screen.findByRole("complementary", {
       name: "Primary workspace navigation",
     });
 
@@ -154,19 +176,17 @@ describe("AppShell layout, theme persistence, and API connectivity indicator", (
   });
 
   it("shows API Online on /api/v1/health success and API Unavailable on failure", async () => {
-    stubHealthSuccess();
+    mockWorkspaceFetch({ healthOk: true });
     const firstMount = renderApp({ initialEntries: ["/overview"] });
 
     await waitFor(() => {
       expect(screen.getByTestId("header-api-status")).toHaveTextContent("API Online");
     });
+    expect(screen.getByTestId("account-menu-trigger")).toHaveTextContent("Parth Kale");
 
     firstMount.unmount();
 
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof fetch>().mockRejectedValue(new TypeError("Failed to fetch")),
-    );
+    mockWorkspaceFetch({ healthOk: false });
 
     renderApp({ initialEntries: ["/overview"] });
 

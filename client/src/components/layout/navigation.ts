@@ -25,6 +25,8 @@ export interface NavGroupConfig {
 
 export const APP_ROUTES = {
   root: "/",
+  login: "/login",
+  register: "/register",
   overview: "/overview",
   resources: "/resources",
   topology: "/topology",

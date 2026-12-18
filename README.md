@@ -83,6 +83,7 @@ npm run dev
 - [Health Checks](docs/HEALTH_CHECKS.md)
 - [Graceful Shutdown & Lifecycle](docs/GRACEFUL_SHUTDOWN.md)
 - [Frontend Architecture](docs/FRONTEND_ARCHITECTURE.md)
+- [Frontend Authentication & Sessions](docs/FRONTEND_AUTHENTICATION.md)
 - [Testing & CI Verification](docs/TESTING.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 

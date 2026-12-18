@@ -1,5 +1,15 @@
 import { lazy } from "react";
 
+export const LoginPage = lazy(async () => {
+  const mod = await import("@/features/auth/pages/LoginPage.tsx");
+  return { default: mod.LoginPage };
+});
+
+export const RegisterPage = lazy(async () => {
+  const mod = await import("@/features/auth/pages/RegisterPage.tsx");
+  return { default: mod.RegisterPage };
+});
+
 export const OverviewPage = lazy(async () => {
   const mod = await import("@/features/overview/OverviewPage.tsx");
   return { default: mod.OverviewPage };
