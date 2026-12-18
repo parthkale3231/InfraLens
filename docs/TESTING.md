@@ -20,7 +20,8 @@ Automated tests never require `server/.env` and never connect to MongoDB Atlas:
 1. `server/vitest.config.ts` sets deterministic `test.env` variables (`NODE_ENV="test"`, `MONGODB_URI="mongodb://127.0.0.1:27017/infralens_test"`, `MONGODB_DB_NAME="infralens_test"`, `LOG_LEVEL="fatal"`, `SHUTDOWN_TIMEOUT_MS="10000"`).
 2. `server/src/config/env.ts` skips `dotenv.config()` whenever `NODE_ENV === "test"` or `VITEST === "true"`, ensuring developer `.env` secrets are never read during test execution.
 3. Unit tests (`server/tests/unit/`) run with zero database or network dependencies using test doubles and Vitest fake timers.
-4. Integration tests (`server/tests/integration/database.test.ts`) spin up an isolated `MongoMemoryServer` instance on `127.0.0.1` and assert `assertSafeLocalMongoUri()` before connecting so non-local/SRV URIs are rejected immediately.
+4. Integration suites (`server/tests/integration/*.test.ts`) spin up isolated per-suite `MongoMemoryServer` instances on `127.0.0.1`, assert `assertSafeLocalMongoUri()` before connecting so non-local/SRV URIs are rejected immediately, and tear down both Mongoose (`disconnectDatabase()`) and `mongod.stop()` inside `afterAll`.
+5. Server worker concurrency is bounded via `maxWorkers: 2` in `server/vitest.config.ts` (preserving full per-file worker isolation with default `isolate: true`) so integration suites do not launch over a dozen simultaneous `mongod` processes and exhaust disk/CPU bandwidth on Windows or virtualized CI runners.
 
 ---
 
@@ -67,6 +68,20 @@ npm run build
 # Run full local verification pipeline
 npm run verify
 ```
+
+### Troubleshooting Windows `MongoMemoryServer` Startup Timeouts
+
+If a heavily loaded Windows workstation hits `GenericMMSError: Instance failed to start within 10000ms`:
+
+```bash
+# Run server suites with a single worker to minimize concurrent disk I/O
+npm run test -w server -- --maxWorkers=1
+
+# Run one integration file in isolation
+npx vitest run tests/integration/database.test.ts --config server/vitest.config.ts
+```
+
+Common causes include concurrent background virus scans on the extracted `mongod` binary, low free space in the OS temp directory, or stale background work competing for disk I/O. Pre-warms in CI cache `~/.cache/mongodb-binaries` cleanly across runs.
 
 ---
 

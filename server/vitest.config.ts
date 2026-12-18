@@ -4,6 +4,8 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/**/*.test.ts"],
+    // Bound concurrent MongoMemoryServer startups to avoid disk/CPU contention on Windows and CI.
+    maxWorkers: 2,
     clearMocks: true,
     restoreMocks: true,
     env: {
