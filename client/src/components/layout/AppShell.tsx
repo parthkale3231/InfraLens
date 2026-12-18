@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { Outlet } from "react-router-dom";
+import { ActiveSimulationBanner } from "@/features/simulations/components/ActiveSimulationBanner.tsx";
 import { AppHeader } from "./AppHeader.tsx";
 import { MobileNavDrawer } from "./MobileNavDrawer.tsx";
 import { Sidebar } from "./Sidebar.tsx";
@@ -28,6 +29,8 @@ export function AppShell() {
           mobileMenuOpen={mobileMenuOpen}
           onOpenMobileMenu={handleOpenMobileMenu}
         />
+
+        <ActiveSimulationBanner />
 
         <main
           id="main-content"

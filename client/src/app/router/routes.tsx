@@ -8,14 +8,17 @@ import { ProtectedRoute } from "@/features/auth/routing/ProtectedRoute.tsx";
 import { RootRedirect } from "@/features/auth/routing/RootRedirect.tsx";
 import { RouteErrorBoundary } from "@/features/errors/RouteErrorBoundary.tsx";
 import {
+  IncidentDetailPage,
   IncidentsPage,
   LoginPage,
   NotFoundPage,
   OverviewPage,
   RegisterPage,
+  ResourceDetailPage,
   ResourcesPage,
   RootCausePage,
   SettingsPage,
+  SimulationDetailPage,
   SimulationsPage,
   TopologyPage,
 } from "./lazyPages.tsx";
@@ -71,6 +74,13 @@ export const appRoutes: RouteObject[] = [
                 element: withRouteSuspense(<ResourcesPage />, "Loading resources..."),
               },
               {
+                path: "resources/:id",
+                element: withRouteSuspense(
+                  <ResourceDetailPage />,
+                  "Loading resource detail...",
+                ),
+              },
+              {
                 path: "topology",
                 element: withRouteSuspense(<TopologyPage />, "Loading topology..."),
               },
@@ -79,12 +89,26 @@ export const appRoutes: RouteObject[] = [
                 element: withRouteSuspense(<IncidentsPage />, "Loading incidents..."),
               },
               {
+                path: "incidents/:id",
+                element: withRouteSuspense(
+                  <IncidentDetailPage />,
+                  "Loading incident detail...",
+                ),
+              },
+              {
                 path: "root-cause",
                 element: withRouteSuspense(<RootCausePage />, "Loading RootLens..."),
               },
               {
                 path: "simulations",
                 element: withRouteSuspense(<SimulationsPage />, "Loading simulations..."),
+              },
+              {
+                path: "simulations/:id",
+                element: withRouteSuspense(
+                  <SimulationDetailPage />,
+                  "Loading simulation detail...",
+                ),
               },
               {
                 path: "settings",

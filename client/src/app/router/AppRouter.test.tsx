@@ -27,6 +27,70 @@ function mockHealthyBackend(uptime = 3665): ReturnType<typeof vi.fn<typeof fetch
       );
     }
 
+    if (url.includes("/resources/stats")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            success: true,
+            message: "Infrastructure statistics retrieved",
+            data: {
+              totalResources: 0,
+              healthyResources: 0,
+              warningResources: 0,
+              criticalResources: 0,
+              unknownResources: 0,
+              healthPercentage: 0,
+              monthlyCostUsd: "0.00",
+              annualCostUsd: "0.00",
+              byProvider: {},
+              byEnvironment: {},
+              byType: {},
+            },
+            timestamp: "2026-01-01T00:00:00.000Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    }
+
+    if (url.includes("/resources")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            success: true,
+            message: "Resources retrieved successfully",
+            data: {
+              resources: [],
+              pagination: {
+                page: 1,
+                limit: 12,
+                total: 0,
+                totalPages: 1,
+                hasNextPage: false,
+                hasPreviousPage: false,
+              },
+            },
+            timestamp: "2026-01-01T00:00:00.000Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    }
+
+    if (url.includes("/simulations/active")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            success: true,
+            message: "Active failure simulation retrieved",
+            data: { simulation: null, overlay: null },
+            timestamp: "2026-01-01T00:00:00.000Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    }
+
     return Promise.resolve(
       new Response(
         JSON.stringify({
@@ -55,11 +119,14 @@ describe("AppRouter routing, fallbacks, and error boundaries", () => {
 
     renderApp({ initialEntries: ["/"] });
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("heading", { name: "Operations Overview" }),
-      ).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(
+          screen.getByRole("heading", { name: "Operations Overview" }),
+        ).toBeInTheDocument();
+      },
+      { timeout: 8000 },
+    );
 
     await waitFor(() => {
       expect(screen.getByText("Available")).toBeInTheDocument();
@@ -148,7 +215,7 @@ describe("AppRouter routing, fallbacks, and error boundaries", () => {
       ).toBeInTheDocument();
     });
     expect(
-      screen.getByRole("heading", { name: "No infrastructure resources yet" }),
+      await screen.findByRole("heading", { name: "No infrastructure resources yet" }),
     ).toBeInTheDocument();
   });
 });

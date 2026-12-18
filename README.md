@@ -15,10 +15,11 @@ A cloud infrastructure management and incident investigation platform featuring 
 
 ## Project Structure
 
-- client/ — React frontend
-- server/ — Express REST API
-- shared/ — Shared schemas and TypeScript types
-- docs/ — Engineering documentation
+- `client/` — React frontend
+- `server/` — Express REST API
+- `shared/` — Shared schemas and TypeScript types
+- `e2e/` — Standalone Chromium + Express + isolated `MongoMemoryServer` verification runner
+- `docs/` — Engineering documentation
 - .github/ — Workflows and repository templates
 
 ## Local Development
@@ -61,15 +62,16 @@ npm run dev
 
 ### Available Commands
 
-| Command           | Purpose                                      |
-| ----------------- | -------------------------------------------- |
-| npm run dev       | Start development servers                    |
-| npm run build     | Build all workspaces                         |
-| npm run lint      | Run ESLint                                   |
-| npm run typecheck | Validate TypeScript                          |
-| npm test          | Run automated backend and client tests       |
-| npm run format    | Format source files                          |
-| npm run verify    | Run typecheck, lint, format, test, and build |
+| Command            | Purpose                                                            |
+| ------------------ | ------------------------------------------------------------------ |
+| npm run dev        | Start development servers                                          |
+| npm run build      | Build all workspaces                                               |
+| npm run lint       | Run ESLint                                                         |
+| npm run typecheck  | Validate TypeScript                                                |
+| `npm test`         | Run automated backend and client tests                             |
+| `npm run test:e2e` | Run real Chromium E2E verification with isolated MongoMemoryServer |
+| `npm run format`   | Format source files                                                |
+| npm run verify     | Run typecheck, lint, format, test, and build                       |
 
 ## Documentation
 
@@ -84,6 +86,11 @@ npm run dev
 - [Graceful Shutdown & Lifecycle](docs/GRACEFUL_SHUTDOWN.md)
 - [Frontend Architecture](docs/FRONTEND_ARCHITECTURE.md)
 - [Frontend Authentication & Sessions](docs/FRONTEND_AUTHENTICATION.md)
+- [Frontend Operations Dashboard & Resources](docs/FRONTEND_DASHBOARD.md)
+- [Frontend Interactive Service Topology](docs/FRONTEND_TOPOLOGY.md)
+- [Frontend Incident Management & Investigation](docs/FRONTEND_INCIDENTS.md)
+- [Frontend RootLens Root Cause Analysis](docs/FRONTEND_ROOTLENS.md)
+- [Frontend Failure Simulation & Recovery](docs/FRONTEND_SIMULATIONS.md)
 - [Testing & CI Verification](docs/TESTING.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 

@@ -12,7 +12,16 @@ import { LayoutPreferencesProvider } from "./LayoutPreferencesProvider.tsx";
 
 function ThemedToaster() {
   const { theme } = useTheme();
-  return <Toaster theme={theme} position="bottom-right" richColors closeButton />;
+  return (
+    <Toaster
+      theme={theme}
+      position="bottom-right"
+      visibleToasts={2}
+      duration={2600}
+      richColors
+      closeButton
+    />
+  );
 }
 
 export interface AppProvidersProps {

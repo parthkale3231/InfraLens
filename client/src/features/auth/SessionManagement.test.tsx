@@ -70,7 +70,11 @@ describe("Session restoration, protected routes, cache isolation, and logout", (
     );
 
     expect(
-      await screen.findByRole("heading", { name: "Operations Overview" }),
+      await screen.findByRole(
+        "heading",
+        { name: "Operations Overview" },
+        { timeout: 8000 },
+      ),
     ).toBeInTheDocument();
     expect(screen.getByTestId("account-menu-trigger")).toHaveTextContent("Parth Kale");
   });

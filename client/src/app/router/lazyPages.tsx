@@ -20,6 +20,11 @@ export const ResourcesPage = lazy(async () => {
   return { default: mod.ResourcesPage };
 });
 
+export const ResourceDetailPage = lazy(async () => {
+  const mod = await import("@/features/resources/ResourceDetailPage.tsx");
+  return { default: mod.ResourceDetailPage };
+});
+
 export const TopologyPage = lazy(async () => {
   const mod = await import("@/features/topology/TopologyPage.tsx");
   return { default: mod.TopologyPage };
@@ -30,6 +35,11 @@ export const IncidentsPage = lazy(async () => {
   return { default: mod.IncidentsPage };
 });
 
+export const IncidentDetailPage = lazy(async () => {
+  const mod = await import("@/features/incidents/IncidentDetailPage.tsx");
+  return { default: mod.IncidentDetailPage };
+});
+
 export const RootCausePage = lazy(async () => {
   const mod = await import("@/features/root-cause/RootCausePage.tsx");
   return { default: mod.RootCausePage };
@@ -38,6 +48,11 @@ export const RootCausePage = lazy(async () => {
 export const SimulationsPage = lazy(async () => {
   const mod = await import("@/features/simulations/SimulationsPage.tsx");
   return { default: mod.SimulationsPage };
+});
+
+export const SimulationDetailPage = lazy(async () => {
+  const mod = await import("@/features/simulations/SimulationDetailPage.tsx");
+  return { default: mod.SimulationDetailPage };
 });
 
 export const SettingsPage = lazy(async () => {
