@@ -1,4 +1,5 @@
 import {
+  Cloud,
   Flame,
   LayoutGrid,
   Network,
@@ -33,6 +34,7 @@ export const APP_ROUTES = {
   incidents: "/incidents",
   rootCause: "/root-cause",
   simulations: "/simulations",
+  integrations: "/integrations",
   settings: "/settings",
 } as const;
 
@@ -95,6 +97,14 @@ export const NAV_GROUPS: readonly NavGroupConfig[] = [
     id: "system",
     label: "SYSTEM",
     items: [
+      {
+        id: "integrations",
+        label: "Cloud Integrations",
+        path: APP_ROUTES.integrations,
+        icon: Cloud,
+        description:
+          "Connect read-only AWS accounts, discover resources, and sync state.",
+      },
       {
         id: "settings",
         label: "Settings",

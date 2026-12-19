@@ -1,8 +1,55 @@
+import { awsAccountIdSchema, awsRegionSchema, awsRoleArnSchema } from "@infralens/shared";
 import dotenv from "dotenv";
 import { z } from "zod";
 
 if (process.env.NODE_ENV !== "test" && process.env.VITEST !== "true") {
   dotenv.config();
+}
+
+function parseBooleanFlag(defaultValue: boolean) {
+  return z
+    .union([z.boolean(), z.enum(["true", "false"])])
+    .optional()
+    .transform((value) => {
+      if (value === undefined) {
+        return defaultValue;
+      }
+      return value === true || value === "true";
+    });
+}
+
+function parseCsvWithSchema(
+  itemSchema: z.ZodType<string>,
+  label: string,
+  defaultCsv = "",
+) {
+  return z
+    .string()
+    .optional()
+    .default(defaultCsv)
+    .transform((raw, ctx) => {
+      const entries = raw
+        .split(",")
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0);
+
+      const unique: string[] = [];
+      for (const entry of entries) {
+        const parsed = itemSchema.safeParse(entry);
+        if (!parsed.success) {
+          ctx.addIssue({
+            code: "custom",
+            message: `Invalid ${label} entry "${entry}": ${parsed.error.issues[0]?.message ?? "invalid format"}`,
+          });
+          return z.NEVER;
+        }
+        if (!unique.includes(parsed.data)) {
+          unique.push(parsed.data);
+        }
+      }
+
+      return unique;
+    });
 }
 
 const envSchema = z.object({
@@ -39,20 +86,116 @@ const envSchema = z.object({
     .min(1)
     .regex(/^[a-zA-Z0-9_-]+$/, "Invalid authentication cookie name")
     .default("infralens_session"),
+
+  AWS_INTEGRATION_ENABLED: parseBooleanFlag(false),
+
+  AWS_INTEGRATION_MODE: z.enum(["assume_role", "default_chain"]).default("assume_role"),
+
+  AWS_PROFILE: z
+    .string()
+    .trim()
+    .optional()
+    .transform((value) => (value && value.length > 0 ? value : undefined)),
+
+  AWS_INTEGRATION_ALLOWED_ROLE_ARNS: parseCsvWithSchema(
+    awsRoleArnSchema,
+    "AWS_INTEGRATION_ALLOWED_ROLE_ARNS",
+  ),
+
+  AWS_INTEGRATION_ALLOWED_ACCOUNT_IDS: parseCsvWithSchema(
+    awsAccountIdSchema,
+    "AWS_INTEGRATION_ALLOWED_ACCOUNT_IDS",
+  ),
+
+  AWS_INTEGRATION_DEFAULT_REGION: awsRegionSchema.default("ap-south-1"),
+
+  AWS_INTEGRATION_ALLOWED_REGIONS: parseCsvWithSchema(
+    awsRegionSchema,
+    "AWS_INTEGRATION_ALLOWED_REGIONS",
+    "ap-south-1,us-east-1",
+  ),
+
+  AWS_INTEGRATION_SOURCE_PRINCIPAL_ARN: z
+    .string()
+    .trim()
+    .optional()
+    .transform((value) => (value && value.length > 0 ? value : undefined)),
+
+  AWS_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(8000),
+
+  DISCOVERY_PREVIEW_TTL_MINUTES: z.coerce.number().int().min(1).max(60).default(15),
 });
 
-const parsedEnv = envSchema.safeParse(process.env);
-
-if (!parsedEnv.success) {
-  console.error("Invalid environment configuration");
-
-  for (const issue of parsedEnv.error.issues) {
-    console.error(`${issue.path.join(".")} - ${issue.message}`);
+const envValidatedSchema = envSchema.superRefine((data, ctx) => {
+  if (data.NODE_ENV === "production" && data.AWS_INTEGRATION_MODE !== "assume_role") {
+    ctx.addIssue({
+      code: "custom",
+      path: ["AWS_INTEGRATION_MODE"],
+      message:
+        'AWS_INTEGRATION_MODE must be "assume_role" in production environments',
+    });
   }
 
-  throw new Error("Environment validation failed");
+  if (data.NODE_ENV === "production" && data.AWS_PROFILE) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["AWS_PROFILE"],
+      message:
+        "AWS_PROFILE local CLI profiles must not be configured in production environments",
+    });
+  }
+
+  if (data.AWS_INTEGRATION_ENABLED) {
+    if (data.AWS_INTEGRATION_MODE !== "assume_role") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["AWS_INTEGRATION_MODE"],
+        message:
+          'AWS_INTEGRATION_MODE must be "assume_role" when AWS integration is enabled (direct default_chain discovery is disabled)',
+      });
+    }
+
+    if (
+      data.AWS_INTEGRATION_ALLOWED_ROLE_ARNS.length === 0 &&
+      data.AWS_INTEGRATION_ALLOWED_ACCOUNT_IDS.length === 0
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["AWS_INTEGRATION_ALLOWED_ROLE_ARNS"],
+        message:
+          "Configure AWS_INTEGRATION_ALLOWED_ROLE_ARNS or AWS_INTEGRATION_ALLOWED_ACCOUNT_IDS when AWS_INTEGRATION_ENABLED=true",
+      });
+    }
+
+    if (
+      !data.AWS_INTEGRATION_ALLOWED_REGIONS.includes(data.AWS_INTEGRATION_DEFAULT_REGION)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["AWS_INTEGRATION_DEFAULT_REGION"],
+        message:
+          "AWS_INTEGRATION_DEFAULT_REGION must be included in AWS_INTEGRATION_ALLOWED_REGIONS",
+      });
+    }
+  }
+});
+
+export type Env = z.infer<typeof envValidatedSchema>;
+
+export function parseEnvConfig(rawEnv: Record<string, string | undefined>): Env {
+  const parsed = envValidatedSchema.safeParse(rawEnv);
+
+  if (!parsed.success) {
+    console.error("Invalid environment configuration");
+
+    for (const issue of parsed.error.issues) {
+      console.error(`${issue.path.join(".")} - ${issue.message}`);
+    }
+
+    throw new Error("Environment validation failed");
+  }
+
+  return parsed.data;
 }
 
-export const env = parsedEnv.data;
-
-export type Env = z.infer<typeof envSchema>;
+export const env = parseEnvConfig(process.env);

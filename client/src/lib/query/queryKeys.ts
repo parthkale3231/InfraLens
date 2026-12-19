@@ -75,4 +75,13 @@ export const queryKeys = {
     detail: (userId: QueryUserScope, simulationId: string) =>
       [...queryKeys.simulations.scoped(userId), "detail", simulationId] as const,
   },
+  cloud: {
+    all: ["cloud"] as const,
+    scoped: (userId: QueryUserScope) =>
+      [...queryKeys.cloud.all, normalizeScope(userId)] as const,
+    connections: (userId: QueryUserScope) =>
+      [...queryKeys.cloud.scoped(userId), "connections"] as const,
+    connectionDetail: (userId: QueryUserScope, connectionId: string) =>
+      [...queryKeys.cloud.scoped(userId), "connection", connectionId] as const,
+  },
 } as const;

@@ -1,11 +1,14 @@
 import type {
+  CloudConnectionStatus,
   IncidentSeverity,
   IncidentSource,
   IncidentStatus,
   IncidentTimelineEventType,
   ResourceEnvironment,
   ResourceProvider,
+  ResourceSource,
   ResourceStatus,
+  ResourceSyncStatus,
   ResourceType,
   RootCauseAnalysisStatus,
   SimulationOverlayState,
@@ -225,6 +228,36 @@ const RCA_STATUS_LABELS: Readonly<Record<RootCauseAnalysisStatus, string>> = {
 
 export function formatRootCauseStatusLabel(status: RootCauseAnalysisStatus): string {
   return RCA_STATUS_LABELS[status];
+}
+
+const RESOURCE_SOURCE_LABELS: Readonly<Record<ResourceSource, string>> = {
+  MANUAL: "Manual",
+  CLOUD_IMPORT: "AWS Import",
+};
+
+export function formatResourceSourceLabel(source: ResourceSource): string {
+  return RESOURCE_SOURCE_LABELS[source];
+}
+
+const SYNC_STATUS_LABELS: Readonly<Record<ResourceSyncStatus, string>> = {
+  SYNCED: "Synced",
+  STALE: "Stale",
+  DISCONNECTED: "Disconnected",
+};
+
+export function formatSyncStatusLabel(status: ResourceSyncStatus): string {
+  return SYNC_STATUS_LABELS[status];
+}
+
+const CLOUD_CONNECTION_STATUS_LABELS: Readonly<Record<CloudConnectionStatus, string>> = {
+  PENDING: "Setup Pending",
+  CONNECTED: "Connected",
+  ERROR: "Error",
+  DISCONNECTED: "Disconnected",
+};
+
+export function formatCloudConnectionStatusLabel(status: CloudConnectionStatus): string {
+  return CLOUD_CONNECTION_STATUS_LABELS[status];
 }
 
 export function truncateId(id: string, head = 6, tail = 4): string {

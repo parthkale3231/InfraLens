@@ -111,7 +111,7 @@ function toDistributionMap(buckets: GroupBucket[]): Record<string, number> {
   return result;
 }
 
-function toResourceDto(doc: ResourceRecord): ResourceDto {
+export function toResourceDto(doc: ResourceRecord): ResourceDto {
   return {
     id: doc._id.toString(),
     name: doc.name,
@@ -121,6 +121,22 @@ function toResourceDto(doc: ResourceRecord): ResourceDto {
     region: doc.region,
     status: doc.status,
     monthlyCostUsd: formatCentsToUsd(doc.monthlyCostCents),
+    ...(doc.costEstimateSet !== undefined && { costEstimateSet: doc.costEstimateSet }),
+    source: doc.source ?? "MANUAL",
+    ...(doc.cloudConnectionId !== undefined && {
+      cloudConnectionId: doc.cloudConnectionId.toString(),
+    }),
+    ...(doc.externalResourceId !== undefined && {
+      externalResourceId: doc.externalResourceId,
+    }),
+    ...(doc.externalResourceArn !== undefined && {
+      externalResourceArn: doc.externalResourceArn,
+    }),
+    ...(doc.providerState !== undefined && { providerState: doc.providerState }),
+    ...(doc.syncStatus !== undefined && { syncStatus: doc.syncStatus }),
+    ...(doc.lastSyncedAt !== undefined && {
+      lastSyncedAt: doc.lastSyncedAt.toISOString(),
+    }),
     ...(doc.description !== undefined && { description: doc.description }),
     tags: doc.tags ?? [],
     metadata: doc.metadata ?? {},
@@ -143,6 +159,7 @@ export async function createResource(
   try {
     const created = await ResourceModel.create({
       ownerId: ownerObjectId,
+      source: "MANUAL",
       name: input.name,
       normalizedName: input.name.toLowerCase(),
       provider: input.provider,
@@ -151,6 +168,11 @@ export async function createResource(
       region: input.region,
       status: input.status,
       monthlyCostCents,
+      ...(input.costEstimateSet !== undefined
+        ? { costEstimateSet: input.costEstimateSet }
+        : monthlyCostCents > 0
+          ? { costEstimateSet: true }
+          : {}),
       ...(input.description !== undefined && { description: input.description }),
       tags: input.tags,
       metadata: input.metadata,
@@ -192,13 +214,33 @@ export async function listResources(
     extraFilter["status"] = query.status;
   }
 
+  const andClauses: Record<string, unknown>[] = [];
+
+  if (query.source === "MANUAL") {
+    // Support legacy manual records created before the source field was introduced.
+    andClauses.push({
+      $or: [{ source: "MANUAL" }, { source: { $exists: false } }],
+    });
+  } else if (query.source !== undefined) {
+    extraFilter["source"] = query.source;
+  }
+
   if (query.search !== undefined) {
     const searchRegex = new RegExp(escapeRegex(query.search), "i");
-    extraFilter["$or"] = [
-      { name: searchRegex },
-      { region: searchRegex },
-      { tags: searchRegex },
-    ];
+    andClauses.push({
+      $or: [
+        { name: searchRegex },
+        { region: searchRegex },
+        { externalResourceId: searchRegex },
+        { tags: searchRegex },
+      ],
+    });
+  }
+
+  if (andClauses.length === 1) {
+    Object.assign(extraFilter, andClauses[0]);
+  } else if (andClauses.length > 1) {
+    extraFilter["$and"] = andClauses;
   }
 
   const filter = buildOwnedScopeFilter<Record<string, unknown>>(ownerId, extraFilter);
@@ -294,6 +336,10 @@ export async function updateResource(
     updateFields["monthlyCostCents"] = parseUsdToCents(input.monthlyCostUsd);
   }
 
+  if (input.costEstimateSet !== undefined) {
+    updateFields["costEstimateSet"] = input.costEstimateSet;
+  }
+
   if (input.description !== undefined) {
     updateFields["description"] = input.description;
   }
@@ -307,16 +353,38 @@ export async function updateResource(
   }
 
   const applyUpdate = async (): Promise<ResourceDto> => {
-    if (input.environment !== undefined) {
-      const existing = await ResourceModel.findOne(filter).select("environment").lean();
-      if (!existing) {
+    const existing = await ResourceModel.findOne(filter)
+      .select("source provider type region environment monthlyCostCents costEstimateSet")
+      .lean();
+    if (!existing) {
+      throw new AppError("Infrastructure resource not found", 404, "RESOURCE_NOT_FOUND");
+    }
+
+    if (existing.source === "CLOUD_IMPORT") {
+      if (
+        (input.provider !== undefined && input.provider !== existing.provider) ||
+        (input.type !== undefined && input.type !== existing.type) ||
+        (input.region !== undefined && input.region !== existing.region)
+      ) {
         throw new AppError(
-          "Infrastructure resource not found",
-          404,
-          "RESOURCE_NOT_FOUND",
+          "Provider, resource type, and region are cloud-managed for imported resources",
+          400,
+          "VALIDATION_ERROR",
         );
       }
 
+      if (
+        input.monthlyCostUsd !== undefined &&
+        input.costEstimateSet === undefined &&
+        typeof updateFields["monthlyCostCents"] === "number" &&
+        (updateFields["monthlyCostCents"] !== existing.monthlyCostCents ||
+          updateFields["monthlyCostCents"] > 0)
+      ) {
+        updateFields["costEstimateSet"] = true;
+      }
+    }
+
+    if (input.environment !== undefined) {
       if (input.environment !== existing.environment) {
         await assertResourceHasNoDependencies(
           filter.ownerId,

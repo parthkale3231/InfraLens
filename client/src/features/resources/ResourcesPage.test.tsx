@@ -339,4 +339,88 @@ describe("ResourcesPage and CRUD flows", () => {
     });
     expect(patchPayloads[2]).toHaveProperty("description", "");
   });
+
+  it("displays AWS_IMPORT source, stale warning, unset cost estimate, read-only cloud fields, and non-destructive delete notice", async () => {
+    const user = userEvent.setup();
+    const awsImportedResource = {
+      ...SAMPLE_RESOURCE,
+      id: "65f1a2b3c4d5e6f7a8b9c333",
+      name: "orders-ec2-node",
+      type: "EC2",
+      status: "UNKNOWN",
+      monthlyCostUsd: "0.00",
+      costEstimateSet: false,
+      source: "CLOUD_IMPORT",
+      externalResourceId: "i-0111222333",
+      providerState: "running",
+      syncStatus: "STALE",
+      lastSyncedAt: "2026-12-18T10:00:00.000Z",
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>().mockImplementation(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/auth/me")) {
+          return okEnvelope({ user: TEST_AUTH_USER });
+        }
+        if (url.includes("/resources/stats")) {
+          return okEnvelope({
+            totalResources: 1,
+            healthyResources: 0,
+            warningResources: 0,
+            criticalResources: 0,
+            unknownResources: 1,
+            healthPercentage: 0,
+            monthlyCostUsd: "0.00",
+            annualCostUsd: "0.00",
+            byProvider: { AWS: 1 },
+            byEnvironment: { PRODUCTION: 1 },
+            byType: { EC2: 1 },
+          });
+        }
+        if (url.includes("/simulations/active")) {
+          return okEnvelope({ simulation: null, overlay: null });
+        }
+        if (url.includes("/resources")) {
+          return okEnvelope({
+            resources: [awsImportedResource],
+            pagination: {
+              page: 1,
+              limit: 12,
+              total: 1,
+              totalPages: 1,
+              hasNextPage: false,
+              hasPreviousPage: false,
+            },
+          });
+        }
+        return okEnvelope(null);
+      }),
+    );
+
+    renderApp({ initialEntries: ["/resources"], seedUser: TEST_AUTH_USER });
+
+    expect((await screen.findAllByText("orders-ec2-node")).length).toBeGreaterThanOrEqual(
+      1,
+    );
+    expect(screen.getAllByText("AWS Import").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("Stale").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("Unset estimate").length).toBeGreaterThanOrEqual(1);
+
+    // Edit drawer locks cloud-managed Provider, Resource Type, and Region
+    await user.click(screen.getByRole("button", { name: "Edit orders-ec2-node" }));
+    expect(screen.getByLabelText("Provider")).toBeDisabled();
+    expect(screen.getByLabelText("Resource Type")).toBeDisabled();
+    expect(screen.getByLabelText("Region / Location")).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    // Delete dialog clarifies AWS resource is not removed
+    await user.click(screen.getByRole("button", { name: "Delete orders-ec2-node" }));
+    expect(
+      await screen.findByText(
+        /Your actual AWS resource will NOT be deleted or modified/i,
+      ),
+    ).toBeInTheDocument();
+  });
 });

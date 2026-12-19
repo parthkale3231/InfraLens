@@ -2,15 +2,27 @@ import {
   RESOURCE_ENVIRONMENTS,
   RESOURCE_PROVIDERS,
   RESOURCE_SORT_FIELDS,
+  RESOURCE_SOURCES,
   RESOURCE_STATUSES,
   RESOURCE_TYPES,
   type ResourceEnvironment,
   type ResourceProvider,
   type ResourceSortField,
+  type ResourceSource,
   type ResourceStatus,
   type ResourceType,
 } from "@infralens/shared";
-import { Edit3, Eye, Network, Plus, Radar, Server, Trash2, Zap } from "lucide-react";
+import {
+  AlertTriangle,
+  Edit3,
+  Eye,
+  Network,
+  Plus,
+  Radar,
+  Server,
+  Trash2,
+  Zap,
+} from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { CurrencyDisplay } from "@/components/common/CurrencyDisplay.tsx";
@@ -24,6 +36,7 @@ import { RelativeTime } from "@/components/common/RelativeTime.tsx";
 import { ResourceTypeIcon } from "@/components/common/ResourceTypeIcon.tsx";
 import { SearchInput } from "@/components/common/SearchInput.tsx";
 import { EmptyState } from "@/components/feedback/EmptyState.tsx";
+import { Badge } from "@/components/ui/Badge.tsx";
 import { Button } from "@/components/ui/Button.tsx";
 import { IconButton } from "@/components/ui/IconButton.tsx";
 import { Select } from "@/components/ui/Select.tsx";
@@ -35,6 +48,7 @@ import { getFriendlyErrorMessage } from "@/lib/api/errorMessages.ts";
 import {
   formatEnvironmentLabel,
   formatProviderLabel,
+  formatResourceSourceLabel,
   formatResourceStatusLabel,
   formatResourceTypeLabel,
 } from "@/lib/utils/formatters.ts";
@@ -82,6 +96,7 @@ export function ResourcesPage() {
       RESOURCE_ENVIRONMENTS,
     );
     const status = parseEnumParam(searchParams.get("status"), RESOURCE_STATUSES);
+    const source = parseEnumParam(searchParams.get("source"), RESOURCE_SOURCES);
     const sortBy =
       parseEnumParam(searchParams.get("sortBy"), RESOURCE_SORT_FIELDS) ?? "createdAt";
     const sortOrder = searchParams.get("sortOrder") === "asc" ? "asc" : "desc";
@@ -95,6 +110,7 @@ export function ResourcesPage() {
       ...(type ? { type } : {}),
       ...(environment ? { environment } : {}),
       ...(status ? { status } : {}),
+      ...(source ? { source } : {}),
       sortBy,
       sortOrder,
     };
@@ -146,7 +162,8 @@ export function ResourcesPage() {
     queryParams.provider ||
     queryParams.type ||
     queryParams.environment ||
-    queryParams.status,
+    queryParams.status ||
+    queryParams.source,
   );
 
   const columns = useMemo<readonly DataTableColumn<ResourceDto>[]>(
@@ -168,7 +185,24 @@ export function ResourcesPage() {
             </Link>
             <p className="mt-0.5 text-[11px] text-foreground-secondary">
               {formatResourceTypeLabel(resource.type)} · {resource.region}
+              {resource.externalResourceId ? ` · ${resource.externalResourceId}` : ""}
             </p>
+            <div className="mt-1 flex flex-wrap items-center gap-1">
+              <Badge
+                variant={resource.source === "CLOUD_IMPORT" ? "primary" : "neutral"}
+                className="text-[10px]"
+              >
+                {formatResourceSourceLabel(resource.source ?? "MANUAL")}
+              </Badge>
+              {resource.providerState ? (
+                <Badge variant="neutral" className="font-mono text-[10px]">
+                  {resource.providerState}
+                </Badge>
+              ) : null}
+              {resource.syncStatus && resource.syncStatus !== "SYNCED" ? (
+                <StatusBadge status={resource.syncStatus} />
+              ) : null}
+            </div>
           </div>
         ),
       },
@@ -204,12 +238,19 @@ export function ResourcesPage() {
         header: "Monthly Cost",
         sortKey: "monthlyCostUsd",
         align: "right",
-        cell: (resource) => (
-          <CurrencyDisplay
-            amountUsd={resource.monthlyCostUsd}
-            className="text-[13px] font-medium"
-          />
-        ),
+        cell: (resource) =>
+          resource.source === "CLOUD_IMPORT" &&
+          resource.costEstimateSet === false &&
+          resource.monthlyCostUsd === "0.00" ? (
+            <span className="text-[12px] text-muted" title="Estimated manually">
+              Unset estimate
+            </span>
+          ) : (
+            <CurrencyDisplay
+              amountUsd={resource.monthlyCostUsd}
+              className="text-[13px] font-medium"
+            />
+          ),
       },
       {
         id: "updatedAt",
@@ -422,7 +463,45 @@ export function ResourcesPage() {
             </option>
           ))}
         </Select>
+
+        <Select
+          aria-label="Filter by resource source"
+          value={queryParams.source ?? ""}
+          onChange={(event) =>
+            updateParam({ source: (event.target.value as ResourceSource) || undefined })
+          }
+          className="w-full sm:w-36"
+        >
+          <option value="">All Sources</option>
+          {RESOURCE_SOURCES.map((source) => (
+            <option key={source} value={source}>
+              {formatResourceSourceLabel(source)}
+            </option>
+          ))}
+        </Select>
       </FilterBar>
+
+      {(listData?.resources ?? []).some((resource) => resource.syncStatus === "STALE") ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-lg border border-warning-border bg-warning-soft/45 p-3 text-[12px]"
+        >
+          <AlertTriangle
+            aria-hidden="true"
+            className="mt-0.5 h-4 w-4 shrink-0 text-warning"
+          />
+          <div>
+            <p className="font-semibold text-foreground">
+              Stale Cloud Resources Detected
+            </p>
+            <p className="mt-0.5 text-foreground-secondary">
+              One or more AWS-imported resources were absent during the latest complete
+              cloud sync and are flagged STALE. Their recorded health, manual costs,
+              dependencies, and incident history remain intact.
+            </p>
+          </div>
+        </div>
+      ) : null}
 
       <DataTable
         data={listData?.resources ?? []}
@@ -496,6 +575,9 @@ export function ResourcesPage() {
                 </div>
                 <div className="flex flex-col items-end gap-1">
                   <StatusBadge status={resource.status} />
+                  {resource.syncStatus && resource.syncStatus !== "SYNCED" ? (
+                    <StatusBadge status={resource.syncStatus} />
+                  ) : null}
                   {simOverlay && simOverlay.simulationState !== "UNAFFECTED" ? (
                     <StatusBadge status={simOverlay.simulationState} />
                   ) : null}
@@ -541,8 +623,11 @@ export function ResourcesPage() {
         open={drawerOpen}
         onOpenChange={(open) => {
           setDrawerOpenState(open);
-          if (!open && createFromUrl) {
-            updateParam({ action: undefined }, false);
+          if (!open) {
+            setEditingResource(null);
+            if (createFromUrl) {
+              updateParam({ action: undefined }, false);
+            }
           }
         }}
         resource={editingResource}

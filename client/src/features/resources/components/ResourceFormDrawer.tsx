@@ -104,6 +104,7 @@ function ResourceFormDrawerContent({
   onSaved,
 }: Omit<ResourceFormDrawerProps, "open">) {
   const isEditing = Boolean(resource);
+  const isCloudImported = resource?.source === "CLOUD_IMPORT";
   const createMutation = useCreateResourceMutation();
   const updateMutation = useUpdateResourceMutation();
 
@@ -262,11 +263,25 @@ function ResourceFormDrawerContent({
     };
 
     try {
+      const updatePayload = isCloudImported
+        ? {
+            name: validatedPayload.name,
+            environment: validatedPayload.environment,
+            status: validatedPayload.status,
+            monthlyCostUsd: validatedPayload.monthlyCostUsd,
+            ...(validatedPayload.description !== undefined
+              ? { description: validatedPayload.description }
+              : {}),
+            tags: validatedPayload.tags,
+            metadata: validatedPayload.metadata,
+          }
+        : validatedPayload;
+
       const saved =
         isEditing && resource
           ? await updateMutation.mutateAsync({
               resourceId: resource.id,
-              payload: validatedPayload,
+              payload: updatePayload,
             })
           : await createMutation.mutateAsync(validatedPayload);
 
@@ -341,6 +356,7 @@ function ResourceFormDrawerContent({
             <Select
               id="resource-provider"
               className="mt-1.5"
+              disabled={isCloudImported}
               {...form.register("provider")}
             >
               {RESOURCE_PROVIDERS.map((provider: ResourceProvider) => (
@@ -353,7 +369,12 @@ function ResourceFormDrawerContent({
 
           <div>
             <Label htmlFor="resource-type">Resource Type</Label>
-            <Select id="resource-type" className="mt-1.5" {...form.register("type")}>
+            <Select
+              id="resource-type"
+              className="mt-1.5"
+              disabled={isCloudImported}
+              {...form.register("type")}
+            >
               {RESOURCE_TYPES.map((type: ResourceType) => (
                 <option key={type} value={type}>
                   {formatResourceTypeLabel(type)}
@@ -396,8 +417,14 @@ function ResourceFormDrawerContent({
               id="resource-region"
               placeholder="e.g. us-east-1"
               className="mt-1.5"
+              disabled={isCloudImported}
               {...form.register("region")}
             />
+            {isCloudImported ? (
+              <p className="mt-1 text-[11px] text-foreground-secondary">
+                Provider, type, and region are synced from AWS.
+              </p>
+            ) : null}
             {form.formState.errors.region ? (
               <p className="mt-1 text-[11px] text-danger">
                 {form.formState.errors.region.message}

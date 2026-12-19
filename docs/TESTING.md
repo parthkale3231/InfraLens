@@ -27,35 +27,40 @@ Automated tests never require `server/.env` and never connect to MongoDB Atlas:
 
 ## 3. Test Suites
 
-| Suite                                                      | Type        | Coverage                                                                                                                         |
-| ---------------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `server/tests/unit/appError.test.ts`                       | Unit        | `AppError` inheritance, readonly fields, stack trace                                                                             |
-| `server/tests/unit/apiResponse.test.ts`                    | Unit        | `sendSuccess<T>()`, `sendError()`, ISO timestamps, 204 empty body                                                                |
-| `server/tests/unit/envIsolation.test.ts`                   | Unit        | Controlled test env values and `dotenv.config()` suppression                                                                     |
-| `server/tests/unit/health.service.test.ts`                 | Unit        | Readiness states, ping timeouts, concurrency coalescing, stalled-ping guard, shutdown check                                      |
-| `server/tests/unit/lifecycle.service.test.ts`              | Unit        | `SIGTERM`/`SIGINT`, idempotency, draining order, server/DB errors, forced timeout, timer/listener cleanup                        |
-| `server/tests/integration/errorHandling.test.ts`           | Integration | Health check, 404, malformed JSON (`400`), oversized payload (`413`), unsupported charset (`415`), error mapping & log redaction |
-| `server/tests/integration/health.test.ts`                  | Integration | `/api/v1/health`, `/live`, `/ready`, `Cache-Control: no-store`, timeout & rejection safety                                       |
-| `server/tests/integration/lifecycle.test.ts`               | Integration | Readiness `503` during shutdown, active HTTP request draining before DB disconnect, idempotent disconnect                        |
-| `server/tests/integration/database.test.ts`                | Integration | Real `MongoMemoryServer` connect, ping, `/ready` `200`/`503`, CRUD, disconnect, `/live` `200`, reconnect                         |
-| `client/src/lib/utils/dateTime.test.ts`                    | Unit        | Timezone-aware `Intl.DateTimeFormat`/`Intl.RelativeTimeFormat` formatting and invalid timestamp fallback                         |
-| `client/src/lib/api/client.test.ts`                        | Unit        | API client base URL, cookies, CSRF headers, 429 retry rules, response-read abort/error normalization, session epoch 401 safety   |
-| `client/src/hooks/useApiHealthQuery.test.tsx`              | Unit        | Health query success/unavailable states, TanStack Query retry policy (`shouldRetryQuery`)                                        |
-| `client/src/components/ui/DesignSystem.test.tsx`           | Component   | `Button` variants/loading/disabled, `StatusBadge` labels/icons, `EmptyState`, `LoadingState`, interactive `ErrorState`           |
-| `client/src/components/layout/AppShell.test.tsx`           | Component   | Dark default theme, theme toggle persistence, sidebar collapse persistence, mobile drawer/Escape, active links, header API state |
-| `client/src/features/settings/SettingsPage.test.tsx`       | Component   | Authenticated profile card, logout trigger, theme radio group switching, and sidebar preference reset                            |
-| `client/src/features/auth/pages/LoginPage.test.tsx`        | Component   | Login validation, password visibility toggle, credentials error handling, 429 rate-limit, network error, duplicate click guard   |
-| `client/src/features/auth/pages/RegisterPage.test.tsx`     | Component   | Name/email/password validation, 12-128 char rules, confirm match, confirmPassword stripping, 409 duplicate email, auto-login     |
-| `client/src/features/auth/SessionManagement.test.tsx`      | Routing     | Session loading/restoration, `/auth/me` error retry, `ProtectedRoute`/`GuestRoute`, safe redirects, logout & cache isolation     |
-| `client/src/app/router/AppRouter.test.tsx`                 | Routing     | Authenticated `/` -> `/overview` redirect, compact status bar, unknown route 404 recovery, `RouteErrorBoundary`, lazy routes     |
-| `client/src/lib/utils/formatters.test.ts`                  | Unit        | USD string/number formatting, millisecond MTTR formatting, shared enum labels, safe `ApiClientError` message translation         |
-| `client/src/features/overview/OverviewPage.test.tsx`       | Component   | Live resource/manual incident KPIs, manual MTTR scoping, Recharts distribution containers, and active simulation banner notice   |
-| `client/src/features/resources/ResourcesPage.test.tsx`     | Component   | Inventory filtering/pagination, simulation overlay vs recorded status, resource creation drawer, and dependency delete guards    |
-| `client/src/features/topology/TopologyPage.test.tsx`       | Unit/UI     | Dagre DAG coordinate layout, impact highlighting & dimming roles, React Flow inspector, and URL-synced `resourceId` focus        |
-| `client/src/features/incidents/IncidentsPage.test.tsx`     | Component   | Manual vs Simulation analytics separation, deleted-origin snapshot preservation, lifecycle transitions, and note composer        |
-| `client/src/features/root-cause/RootCausePage.test.tsx`    | Component   | Resource & Incident RCA states (`CANDIDATES_FOUND`, `ORIGIN_RESOURCE_DELETED`), shortest path breadcrumbs, and limitations       |
-| `client/src/features/simulations/SimulationsPage.test.tsx` | Component   | Global active simulation banner, Recorded vs Simulated overlay table separation, and recovery with post-recovery incident link   |
-| `e2e/runE2E.mjs`                                           | Browser E2E | Real Chromium + compiled SPA + Express API + isolated `MongoMemoryServer` Golden Scenario, responsive checks, & user isolation   |
+| Suite                                                             | Type        | Coverage                                                                                                                         |
+| ----------------------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `server/tests/unit/appError.test.ts`                              | Unit        | `AppError` inheritance, readonly fields, stack trace                                                                             |
+| `server/tests/unit/apiResponse.test.ts`                           | Unit        | `sendSuccess<T>()`, `sendError()`, ISO timestamps, 204 empty body                                                                |
+| `server/tests/unit/envIsolation.test.ts`                          | Unit        | Controlled test env values and `dotenv.config()` suppression                                                                     |
+| `server/tests/unit/health.service.test.ts`                        | Unit        | Readiness states, ping timeouts, concurrency coalescing, stalled-ping guard, shutdown check                                      |
+| `server/tests/unit/lifecycle.service.test.ts`                     | Unit        | `SIGTERM`/`SIGINT`, idempotency, draining order, server/DB errors, forced timeout, timer/listener cleanup                        |
+| `server/tests/integration/errorHandling.test.ts`                  | Integration | Health check, 404, malformed JSON (`400`), oversized payload (`413`), unsupported charset (`415`), error mapping & log redaction |
+| `server/tests/integration/health.test.ts`                         | Integration | `/api/v1/health`, `/live`, `/ready`, `Cache-Control: no-store`, timeout & rejection safety                                       |
+| `server/tests/integration/lifecycle.test.ts`                      | Integration | Readiness `503` during shutdown, active HTTP request draining before DB disconnect, idempotent disconnect                        |
+| `server/tests/integration/database.test.ts`                       | Integration | Real `MongoMemoryServer` connect, ping, `/ready` `200`/`503`, CRUD, disconnect, `/live` `200`, reconnect                         |
+| `client/src/lib/utils/dateTime.test.ts`                           | Unit        | Timezone-aware `Intl.DateTimeFormat`/`Intl.RelativeTimeFormat` formatting and invalid timestamp fallback                         |
+| `client/src/lib/api/client.test.ts`                               | Unit        | API client base URL, cookies, CSRF headers, 429 retry rules, response-read abort/error normalization, session epoch 401 safety   |
+| `client/src/hooks/useApiHealthQuery.test.tsx`                     | Unit        | Health query success/unavailable states, TanStack Query retry policy (`shouldRetryQuery`)                                        |
+| `client/src/components/ui/DesignSystem.test.tsx`                  | Component   | `Button` variants/loading/disabled, `StatusBadge` labels/icons, `EmptyState`, `LoadingState`, interactive `ErrorState`           |
+| `client/src/components/layout/AppShell.test.tsx`                  | Component   | Dark default theme, theme toggle persistence, sidebar collapse persistence, mobile drawer/Escape, active links, header API state |
+| `client/src/features/settings/SettingsPage.test.tsx`              | Component   | Authenticated profile card, logout trigger, theme radio group switching, and sidebar preference reset                            |
+| `client/src/features/auth/pages/LoginPage.test.tsx`               | Component   | Login validation, password visibility toggle, credentials error handling, 429 rate-limit, network error, duplicate click guard   |
+| `client/src/features/auth/pages/RegisterPage.test.tsx`            | Component   | Name/email/password validation, 12-128 char rules, confirm match, confirmPassword stripping, 409 duplicate email, auto-login     |
+| `client/src/features/auth/SessionManagement.test.tsx`             | Routing     | Session loading/restoration, `/auth/me` error retry, `ProtectedRoute`/`GuestRoute`, safe redirects, logout & cache isolation     |
+| `client/src/app/router/AppRouter.test.tsx`                        | Routing     | Authenticated `/` -> `/overview` redirect, compact status bar, unknown route 404 recovery, `RouteErrorBoundary`, lazy routes     |
+| `client/src/lib/utils/formatters.test.ts`                         | Unit        | USD string/number formatting, millisecond MTTR formatting, shared enum labels, safe `ApiClientError` message translation         |
+| `client/src/features/overview/OverviewPage.test.tsx`              | Component   | Live resource/manual incident KPIs, manual MTTR scoping, Recharts distribution containers, and active simulation banner notice   |
+| `client/src/features/resources/ResourcesPage.test.tsx`            | Component   | Inventory filtering/pagination, simulation overlay vs recorded status, resource creation drawer, and dependency delete guards    |
+| `client/src/features/topology/TopologyPage.test.tsx`              | Unit/UI     | Dagre DAG coordinate layout, impact highlighting & dimming roles, React Flow inspector, and URL-synced `resourceId` focus        |
+| `client/src/features/incidents/IncidentsPage.test.tsx`            | Component   | Manual vs Simulation analytics separation, deleted-origin snapshot preservation, lifecycle transitions, and note composer        |
+| `client/src/features/root-cause/RootCausePage.test.tsx`           | Component   | Resource & Incident RCA states (`CANDIDATES_FOUND`, `ORIGIN_RESOURCE_DELETED`), shortest path breadcrumbs, and limitations       |
+| `client/src/features/simulations/SimulationsPage.test.tsx`        | Component   | Global active simulation banner, Recorded vs Simulated overlay table separation, and recovery with post-recovery incident link   |
+| `server/tests/unit/awsIntegration.test.ts`                        | Unit        | Mocked AWS STS AssumeRole/GetCallerIdentity, allowlist checks, EC2/RDS/S3 pagination, normalization, and PII/key redaction       |
+| `server/tests/integration/cloud.test.ts`                          | Integration | Real `MongoMemoryServer` cloud connection lifecycle, preview security, sync metadata preservation, & workflows |
+| `server/tests/integration/resource.indexMigration.test.ts`        | Integration | Legacy `Resource` fixture index compatibility, `--dry-run`, idempotent backfill & partial unique indexes       |
+| `client/src/features/integrations/CloudIntegrationsPage.test.tsx` | Component   | Disabled state notice, 5-step AWS setup wizard, IAM policy/ExternalId display, discovery preview, import, sync, and disconnect   |
+| `e2e/runE2E.mjs`                                                  | Browser E2E | Real Chromium + compiled SPA + Express API + isolated `MongoMemoryServer` Golden Scenario, responsive checks, & user isolation   |
+| `e2e/runAwsMockE2E.mjs`                                           | Browser E2E | Real Chromium mocked-AWS integration E2E (isolated `NODE_ENV=test` adapter, wizard, import, sync/stale, disconnect)            |
 
 ---
 

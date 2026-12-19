@@ -39,6 +39,38 @@ const FRIENDLY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   SIMULATION_ALREADY_RECOVERED: "This failure simulation has already been recovered.",
   SIMULATION_NOT_ACTIVE:
     "Simulated root cause analysis is only available while a simulation is active.",
+  AWS_INTEGRATION_DISABLED:
+    "AWS cloud integration is currently disabled by server configuration.",
+  AWS_INTEGRATION_MODE_UNSAFE:
+    "Server AWS authentication mode must be set to delegated STS AssumeRole.",
+  AWS_ROLE_NOT_ALLOWED:
+    "This IAM Role ARN or AWS account is not permitted by the server allowlist.",
+  AWS_EXTERNAL_ID_NOT_ENFORCED:
+    "Target IAM role allowed STS AssumeRole without the required connection External ID. Restrict your IAM trust policy StringEquals condition and retry.",
+  AWS_ACCESS_DENIED:
+    "AWS denied AssumeRole or read-only access. Check the trust policy External ID and IAM permissions.",
+  AWS_ACCOUNT_MISMATCH:
+    "The verified AWS account ID does not match the IAM Role ARN target account.",
+  AWS_THROTTLED:
+    "AWS STS rate-limited verification requests. Wait a moment and retry.",
+  AWS_CONFIGURATION_ERROR:
+    "Backend AWS STS credentials or region configuration cannot verify this role.",
+  AWS_CONNECTION_FAILED:
+    "Unable to establish temporary AWS STS credentials. Verify role configuration and network connectivity.",
+  AWS_DISCOVERY_PARTIAL:
+    "Some AWS services or regions returned partial results. Existing synced resources were left intact.",
+  CLOUD_CONNECTION_NOT_FOUND:
+    "The requested cloud connection no longer exists or is unavailable.",
+  CLOUD_CONNECTION_NOT_VERIFIED:
+    "Verify this AWS IAM Role and External ID before running discovery, import, or synchronization.",
+  DUPLICATE_CLOUD_CONNECTION:
+    "An AWS connection already exists for this AWS account in your workspace.",
+  DISCOVERY_PREVIEW_EXPIRED:
+    "This discovery preview has expired. Run Discover Resources again before importing.",
+  DISCOVERY_PREVIEW_STALE:
+    "Connection configuration changed after discovery. Run Discover Resources again before importing.",
+  CLOUD_SYNC_IN_PROGRESS:
+    "Another discovery import or synchronization operation is already running for this connection.",
   RATE_LIMIT_EXCEEDED:
     "Too many requests were sent in a short window. Wait a moment and retry.",
   NETWORK_ERROR: "Unable to reach the InfraLens API. Verify connectivity and retry.",

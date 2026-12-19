@@ -4,7 +4,9 @@ import type {
   ResourceMetadataValue,
   ResourceProvider,
   ResourceSortField,
+  ResourceSource,
   ResourceStatus,
+  ResourceSyncStatus,
   ResourceType,
 } from "@infralens/shared";
 import type { PaginationState } from "@/components/common/TablePagination.tsx";
@@ -18,6 +20,14 @@ export interface ResourceDto {
   region: string;
   status: ResourceStatus;
   monthlyCostUsd: string;
+  costEstimateSet?: boolean;
+  source: ResourceSource;
+  cloudConnectionId?: string;
+  externalResourceId?: string;
+  externalResourceArn?: string;
+  providerState?: string;
+  syncStatus?: ResourceSyncStatus;
+  lastSyncedAt?: string;
   description?: string;
   tags: string[];
   metadata: Record<string, ResourceMetadataValue>;
@@ -121,6 +131,7 @@ export interface ResourceQueryParams {
   type?: ResourceType;
   environment?: ResourceEnvironment;
   status?: ResourceStatus;
+  source?: ResourceSource;
   sortBy?: ResourceSortField;
   sortOrder?: "asc" | "desc";
 }
@@ -133,6 +144,7 @@ export interface ResourceMutationPayload {
   region: string;
   status?: ResourceStatus;
   monthlyCostUsd?: string;
+  costEstimateSet?: boolean;
   description?: string;
   tags?: string[];
   metadata?: Record<string, ResourceMetadataValue>;

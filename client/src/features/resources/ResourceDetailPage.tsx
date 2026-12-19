@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Edit3,
@@ -31,7 +32,10 @@ import { StartSimulationDialog } from "@/features/simulations/components/StartSi
 import { useSimulationOverlayMap } from "@/features/simulations/hooks/useSimulations.ts";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle.ts";
 import { getFriendlyErrorMessage } from "@/lib/api/errorMessages.ts";
-import { formatResourceTypeLabel } from "@/lib/utils/formatters.ts";
+import {
+  formatResourceSourceLabel,
+  formatResourceTypeLabel,
+} from "@/lib/utils/formatters.ts";
 import { DeleteResourceDialog } from "./components/DeleteResourceDialog.tsx";
 import { ResourceFormDrawer } from "./components/ResourceFormDrawer.tsx";
 import {
@@ -156,6 +160,10 @@ export function ResourceDetailPage() {
         <Badge variant="neutral">
           <ResourceTypeIcon type={resource.type} showLabel />
         </Badge>
+        <Badge variant={resource.source === "CLOUD_IMPORT" ? "primary" : "neutral"}>
+          {formatResourceSourceLabel(resource.source ?? "MANUAL")}
+        </Badge>
+        {resource.syncStatus ? <StatusBadge status={resource.syncStatus} /> : null}
         {simOverlay && simOverlay.simulationState !== "UNAFFECTED" ? (
           <Badge variant={simOverlay.simulationState === "FAILED" ? "danger" : "warning"}>
             Simulation Overlay: {simOverlay.simulationState}
@@ -163,15 +171,50 @@ export function ResourceDetailPage() {
         ) : null}
       </div>
 
+      {resource.syncStatus === "STALE" ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-lg border border-warning-border bg-warning-soft/45 p-3 text-[12px]"
+        >
+          <AlertTriangle
+            aria-hidden="true"
+            className="mt-0.5 h-4 w-4 shrink-0 text-warning"
+          />
+          <div>
+            <p className="font-semibold text-foreground">
+              Stale Cloud Sync Warning — Resource Missing in Latest Complete AWS Discovery
+            </p>
+            <p className="mt-0.5 text-foreground-secondary">
+              This imported resource was not returned during the most recent complete
+              discovery of its AWS account, service, and region (it may have been deleted
+              or terminated in AWS). InfraLens preserved your recorded health status,
+              manual cost estimate, dependencies, incidents, and simulation history.
+            </p>
+          </div>
+        </div>
+      ) : null}
+
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard
           label="Monthly Cost"
-          value={<CurrencyDisplay amountUsd={resource.monthlyCostUsd} />}
+          value={
+            resource.source === "CLOUD_IMPORT" &&
+            resource.costEstimateSet === false &&
+            resource.monthlyCostUsd === "0.00" ? (
+              "Unset estimate"
+            ) : (
+              <CurrencyDisplay amountUsd={resource.monthlyCostUsd} />
+            )
+          }
           sublabel={
-            <span>
-              Annualized{" "}
-              <CurrencyDisplay amountUsd={Number(resource.monthlyCostUsd) * 12} />
-            </span>
+            resource.source === "CLOUD_IMPORT" ? (
+              <span>Manual estimate (not AWS billing)</span>
+            ) : (
+              <span>
+                Annualized{" "}
+                <CurrencyDisplay amountUsd={Number(resource.monthlyCostUsd) * 12} />
+              </span>
+            )
           }
           tone="primary"
         />
@@ -226,6 +269,34 @@ export function ResourceDetailPage() {
                 label: "Last Updated",
                 value: <RelativeTime value={resource.updatedAt} mode="datetime" />,
               },
+              ...(resource.source === "CLOUD_IMPORT"
+                ? [
+                    {
+                      label: "AWS Resource ID",
+                      value: resource.externalResourceId ? (
+                        <CopyButton
+                          value={resource.externalResourceId}
+                          displayText={resource.externalResourceId}
+                        />
+                      ) : (
+                        "—"
+                      ),
+                    },
+                    {
+                      label: "Provider State",
+                      value: resource.providerState ?? "—",
+                      mono: true,
+                    },
+                    {
+                      label: "Last Synchronized",
+                      value: resource.lastSyncedAt ? (
+                        <RelativeTime value={resource.lastSyncedAt} mode="datetime" />
+                      ) : (
+                        "Never"
+                      ),
+                    },
+                  ]
+                : []),
               {
                 label: "Tags",
                 value:

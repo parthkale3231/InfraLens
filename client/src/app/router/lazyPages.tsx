@@ -60,6 +60,11 @@ export const SettingsPage = lazy(async () => {
   return { default: mod.SettingsPage };
 });
 
+export const CloudIntegrationsPage = lazy(async () => {
+  const mod = await import("@/features/integrations/CloudIntegrationsPage.tsx");
+  return { default: mod.CloudIntegrationsPage };
+});
+
 export const NotFoundPage = lazy(async () => {
   const mod = await import("@/features/errors/NotFoundPage.tsx");
   return { default: mod.NotFoundPage };
