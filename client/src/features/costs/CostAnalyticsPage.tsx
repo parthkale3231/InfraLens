@@ -788,17 +788,33 @@ export function CostAnalyticsPage() {
                         <CardContent>
                           <div className="overflow-x-auto">
                             <table className="w-full text-left text-[13px]">
+                              <caption className="sr-only">
+                                AWS service-wise expenditure breakdown
+                              </caption>
                               <thead>
                                 <tr className="border-b border-border-subtle text-[11px] uppercase tracking-wider text-muted">
-                                  <th className="py-2 pr-4 font-semibold">AWS Service</th>
-                                  <th className="py-2 px-4 text-right font-semibold">
+                                  <th scope="col" className="py-2 pr-4 font-semibold">
+                                    AWS Service
+                                  </th>
+                                  <th
+                                    scope="col"
+                                    className="py-2 px-4 text-right font-semibold"
+                                  >
                                     Current Spend
                                   </th>
-                                  <th className="py-2 px-4 text-right font-semibold">
+                                  <th
+                                    scope="col"
+                                    className="py-2 px-4 text-right font-semibold"
+                                  >
                                     Share
                                   </th>
-                                  <th className="py-2 px-4 font-semibold">Currency</th>
-                                  <th className="py-2 pl-4 text-right font-semibold">
+                                  <th scope="col" className="py-2 px-4 font-semibold">
+                                    Currency
+                                  </th>
+                                  <th
+                                    scope="col"
+                                    className="py-2 pl-4 text-right font-semibold"
+                                  >
                                     State
                                   </th>
                                 </tr>

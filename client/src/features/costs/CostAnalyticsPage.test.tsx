@@ -242,6 +242,10 @@ describe("CostAnalyticsPage", () => {
       expect(screen.getByText("$24.60")).toBeInTheDocument();
     });
     expect(screen.getByText("Amazon Simple Storage Service")).toBeInTheDocument();
+    const breakdownTable = screen.getByRole("table", {
+      name: "AWS service-wise expenditure breakdown",
+    });
+    expect(breakdownTable.querySelectorAll('thead th[scope="col"]')).toHaveLength(5);
     expect(screen.getByText("N/A")).toBeInTheDocument();
     expect(screen.getByText(/Previous comparable spend is \$0.00/i)).toBeInTheDocument();
   });

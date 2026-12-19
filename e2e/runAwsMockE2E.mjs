@@ -848,10 +848,56 @@ async function main() {
     await cdp.clickButton("Sync Now");
     await cdp.waitForText("Stale 1");
 
+    // Register a manual resource so Resources Source filtering (CLOUD_IMPORT vs MANUAL vs All) is verified with mixed inventory
+    await cdp.eval(`(async () => {
+      const res = await fetch('/api/v1/resources', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({
+          name: 'manual-edge-gateway',
+          provider: 'AWS',
+          type: 'LOAD_BALANCER',
+          environment: 'PRODUCTION',
+          region: 'ap-south-1',
+          status: 'HEALTHY',
+          monthlyCostUsd: '25.00',
+        }),
+      });
+      if (!res.ok) {
+        throw new Error('Failed to create manual resource for mixed source E2E check: ' + res.status);
+      }
+    })()`);
+
     await cdp.clickButton("View Imported Resources");
     await cdp.waitForText("Stale Cloud Resources Detected");
     await cdp.waitForText("Present");
     await cdp.waitForText("Health Unverified");
+
+    const cloudFilteredHasManual = await cdp.eval(
+      `document.body.innerText.includes("manual-edge-gateway")`,
+    );
+    if (cloudFilteredHasManual) {
+      throw new Error(
+        "Expected CLOUD_IMPORT source filter to exclude manual-edge-gateway.",
+      );
+    }
+
+    await cdp.setSelectValue('select[aria-label="Filter by resource source"]', "MANUAL");
+    await cdp.waitForText("manual-edge-gateway");
+    const manualFilteredHasImported = await cdp.eval(
+      `document.body.innerText.includes("aws-checkout-ec2")`,
+    );
+    if (manualFilteredHasImported) {
+      throw new Error("Expected MANUAL source filter to exclude aws-checkout-ec2.");
+    }
+
+    await cdp.setSelectValue('select[aria-label="Filter by resource source"]', "");
+    await cdp.waitForText("aws-checkout-ec2");
+    await cdp.waitForText("manual-edge-gateway");
     const overflow = await cdp.eval(
       `document.documentElement.scrollWidth > window.innerWidth + 2`,
     );

@@ -663,4 +663,154 @@ describe("ResourcesPage and CRUD flows", () => {
       await screen.findByText(/Manual assessment preserved across AWS cloud sync/i),
     ).toBeInTheDocument();
   });
+
+  it("serializes source filtering (MANUAL, CLOUD_IMPORT, and All Sources), resets pagination, and combines with other filters", async () => {
+    const user = userEvent.setup();
+    const recordedUrls: string[] = [];
+
+    const manualResource = {
+      ...SAMPLE_RESOURCE,
+      id: "65f1a2b3c4d5e6f7a8b9c401",
+      name: "manual-checkout-api",
+      source: "MANUAL",
+      status: "CRITICAL",
+      environment: "PRODUCTION",
+      provider: "AWS",
+    };
+
+    const importedResource = {
+      ...SAMPLE_RESOURCE,
+      id: "65f1a2b3c4d5e6f7a8b9c402",
+      name: "aws-imported-ec2",
+      type: "EC2",
+      source: "CLOUD_IMPORT",
+      status: "UNKNOWN",
+      environment: "STAGING",
+      provider: "AWS",
+      providerState: "running",
+      syncStatus: "SYNCED",
+      externalResourceId: "i-0abc123",
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>().mockImplementation(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/auth/me")) {
+          return okEnvelope({ user: TEST_AUTH_USER });
+        }
+        if (url.includes("/resources/stats")) {
+          return okEnvelope({
+            totalResources: 2,
+            healthyResources: 0,
+            warningResources: 0,
+            criticalResources: 1,
+            unknownResources: 1,
+            observedHealthResources: 1,
+            healthCoveragePercentage: 50,
+            healthPercentage: 0,
+            monthlyCostUsd: "299.99",
+            annualCostUsd: "3599.88",
+            byProvider: { AWS: 2 },
+            byEnvironment: { PRODUCTION: 1, STAGING: 1 },
+            byType: { API_SERVICE: 1, EC2: 1 },
+          });
+        }
+        if (url.includes("/simulations/active")) {
+          return okEnvelope({ simulation: null, overlay: null });
+        }
+        if (url.includes("/resources")) {
+          recordedUrls.push(url);
+          const parsed = new URL(url, "http://localhost");
+          const sourceParam = parsed.searchParams.get("source");
+          const resources =
+            sourceParam === "CLOUD_IMPORT"
+              ? [importedResource]
+              : sourceParam === "MANUAL"
+                ? [manualResource]
+                : [manualResource, importedResource];
+
+          return okEnvelope({
+            resources,
+            pagination: {
+              page: Number(parsed.searchParams.get("page") ?? "1"),
+              limit: 12,
+              total: resources.length,
+              totalPages: 1,
+              hasNextPage: false,
+              hasPreviousPage: false,
+            },
+          });
+        }
+        return okEnvelope(null);
+      }),
+    );
+
+    renderApp({
+      initialEntries: ["/resources?source=CLOUD_IMPORT&page=2"],
+      seedUser: TEST_AUTH_USER,
+    });
+
+    expect(
+      (await screen.findAllByText("aws-imported-ec2")).length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText("manual-checkout-api")).not.toBeInTheDocument();
+
+    const firstResourceRequest = new URL(recordedUrls[0]!, "http://localhost");
+    expect(firstResourceRequest.searchParams.get("source")).toBe("CLOUD_IMPORT");
+    expect(firstResourceRequest.searchParams.get("page")).toBe("2");
+
+    // Switching Source to MANUAL resets page to 1 and serializes source=MANUAL
+    const sourceSelect = screen.getByLabelText("Filter by resource source");
+    expect(sourceSelect).toHaveValue("CLOUD_IMPORT");
+
+    await user.selectOptions(sourceSelect, "MANUAL");
+    expect(
+      (await screen.findAllByText("manual-checkout-api")).length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText("aws-imported-ec2")).not.toBeInTheDocument();
+
+    const manualRequest = new URL(
+      recordedUrls[recordedUrls.length - 1]!,
+      "http://localhost",
+    );
+    expect(manualRequest.searchParams.get("source")).toBe("MANUAL");
+    expect(manualRequest.searchParams.get("page")).toBe("1");
+
+    // Selecting All Sources omits `source` from outgoing request and shows mixed results
+    await user.selectOptions(sourceSelect, "");
+    expect(
+      (await screen.findAllByText("aws-imported-ec2")).length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("manual-checkout-api").length).toBeGreaterThanOrEqual(1);
+
+    const allSourcesRequest = new URL(
+      recordedUrls[recordedUrls.length - 1]!,
+      "http://localhost",
+    );
+    expect(allSourcesRequest.searchParams.has("source")).toBe(false);
+
+    // Combining source with provider, environment, status, and search filters
+    await user.selectOptions(sourceSelect, "CLOUD_IMPORT");
+    await user.selectOptions(screen.getByLabelText("Filter by provider"), "AWS");
+    await user.selectOptions(
+      screen.getByLabelText("Filter by environment"),
+      "PRODUCTION",
+    );
+    await user.selectOptions(
+      screen.getByLabelText("Filter by health status"),
+      "CRITICAL",
+    );
+    await user.type(screen.getByLabelText("Search resources"), "checkout");
+
+    await waitFor(() => {
+      const latest = new URL(recordedUrls[recordedUrls.length - 1]!, "http://localhost");
+      expect(latest.searchParams.get("source")).toBe("CLOUD_IMPORT");
+      expect(latest.searchParams.get("provider")).toBe("AWS");
+      expect(latest.searchParams.get("environment")).toBe("PRODUCTION");
+      expect(latest.searchParams.get("status")).toBe("CRITICAL");
+      expect(latest.searchParams.get("search")).toBe("checkout");
+      expect(latest.searchParams.get("page")).toBe("1");
+    });
+  });
 });

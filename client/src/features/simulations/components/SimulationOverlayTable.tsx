@@ -92,14 +92,29 @@ export function SimulationOverlayTable({
 
         <div className="overflow-x-auto rounded-lg border border-border-subtle">
           <table className="w-full border-collapse text-left text-[13px]">
+            <caption className="sr-only">
+              Active simulation overlay status by resource
+            </caption>
             <thead>
               <tr className="border-b border-border-subtle bg-elevated/60 text-[11px] font-semibold uppercase tracking-wider text-muted">
-                <th className="px-3.5 py-2.5">Resource</th>
-                <th className="px-3.5 py-2.5">Recorded Health</th>
-                <th className="px-3.5 py-2.5">Overlay State</th>
-                <th className="px-3.5 py-2.5">Effective Status</th>
-                <th className="px-3.5 py-2.5">Distance</th>
-                <th className="px-3.5 py-2.5 text-right">Simulated RCA</th>
+                <th scope="col" className="px-3.5 py-2.5">
+                  Resource
+                </th>
+                <th scope="col" className="px-3.5 py-2.5">
+                  Recorded Health
+                </th>
+                <th scope="col" className="px-3.5 py-2.5">
+                  Overlay State
+                </th>
+                <th scope="col" className="px-3.5 py-2.5">
+                  Effective Status
+                </th>
+                <th scope="col" className="px-3.5 py-2.5">
+                  Distance
+                </th>
+                <th scope="col" className="px-3.5 py-2.5 text-right">
+                  Simulated RCA
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border-subtle">
