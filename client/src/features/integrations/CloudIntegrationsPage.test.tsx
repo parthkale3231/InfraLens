@@ -328,6 +328,14 @@ describe("CloudIntegrationsPage", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("edge-ec2-node")).toBeInTheDocument();
     expect(screen.getByText("Already Imported")).toBeInTheDocument();
+    const discoveryTable = screen.getByRole("table", {
+      name: "Discovered AWS resources available for import",
+    });
+    expect(discoveryTable.querySelectorAll('thead th[scope="col"]')).toHaveLength(7);
+    expect(screen.getByRole("link", { name: "View Imported Resources" })).toHaveAttribute(
+      "href",
+      "/resources?source=CLOUD_IMPORT",
+    );
 
     await user.selectOptions(screen.getByLabelText("Target Env:"), "TESTING");
     await user.click(screen.getByRole("button", { name: /Import Selected \(1\)/i }));

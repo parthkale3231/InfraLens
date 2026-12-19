@@ -22,9 +22,6 @@ function buildQueryString(params: SimulationQueryParams): string {
   if (params.status) {
     searchParams.set("status", params.status);
   }
-  if (params.targetResourceId) {
-    searchParams.set("targetResourceId", params.targetResourceId);
-  }
 
   const encoded = searchParams.toString();
   return encoded ? `?${encoded}` : "";

@@ -333,15 +333,32 @@ export function CloudDiscoveryPreview({
         ) : (
           <div className="overflow-x-auto rounded-lg border border-border-subtle">
             <table className="w-full border-collapse text-left text-[12px]">
+              <caption className="sr-only">
+                Discovered AWS resources available for import
+              </caption>
               <thead className="border-b border-border-subtle bg-elevated/55 text-[11px] font-semibold uppercase tracking-wider text-muted">
                 <tr>
-                  <th className="px-3 py-2.5">Select</th>
-                  <th className="px-3 py-2.5">Resource Name</th>
-                  <th className="px-3 py-2.5">AWS Resource ID</th>
-                  <th className="px-3 py-2.5">Type</th>
-                  <th className="px-3 py-2.5">Region</th>
-                  <th className="px-3 py-2.5">Provider State</th>
-                  <th className="px-3 py-2.5">Import Status</th>
+                  <th scope="col" className="px-3 py-2.5">
+                    Select
+                  </th>
+                  <th scope="col" className="px-3 py-2.5">
+                    Resource Name
+                  </th>
+                  <th scope="col" className="px-3 py-2.5">
+                    AWS Resource ID
+                  </th>
+                  <th scope="col" className="px-3 py-2.5">
+                    Type
+                  </th>
+                  <th scope="col" className="px-3 py-2.5">
+                    Region
+                  </th>
+                  <th scope="col" className="px-3 py-2.5">
+                    Provider State
+                  </th>
+                  <th scope="col" className="px-3 py-2.5">
+                    Import Status
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-subtle">

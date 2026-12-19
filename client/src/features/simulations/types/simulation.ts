@@ -120,7 +120,6 @@ export interface SimulationQueryParams {
   page?: number;
   limit?: number;
   status?: SimulationStatus;
-  targetResourceId?: string;
 }
 
 export type SimulationSourceOverlay = IncidentSource;

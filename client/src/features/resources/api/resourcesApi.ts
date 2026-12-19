@@ -35,6 +35,9 @@ function buildQueryString(params: ResourceQueryParams): string {
   if (params.status) {
     searchParams.set("status", params.status);
   }
+  if (params.source) {
+    searchParams.set("source", params.source);
+  }
   if (params.sortBy) {
     searchParams.set("sortBy", params.sortBy);
   }
