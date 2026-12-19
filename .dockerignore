@@ -1,0 +1,75 @@
+# Git & worktree metadata
+.git
+.gitignore
+.gitattributes
+.github
+
+# Dependencies & caches
+node_modules
+**/node_modules
+.npm
+.cache
+.eslintcache
+.stylelintcache
+*.tsbuildinfo
+
+# Existing local build outputs
+dist
+**/dist
+build
+**/build
+.vite
+**/.vite
+
+# Real environment files & secrets
+.env
+.env.*
+**/.env
+**/.env.*
+.aws
+**/.aws
+.ssh
+**/.ssh
+**/credentials
+**/*.pem
+**/*.key
+**/*.crt
+**/*.pfx
+**/*.p12
+**/id_rsa*
+**/id_ed25519*
+
+# Test artifacts, coverage, e2e, and screenshots
+coverage
+**/coverage
+.nyc_output
+**/*.lcov
+e2e
+server/tests
+screenshots
+test-results
+playwright-report
+
+# Logs & temporary files
+logs
+**/logs
+*.log
+**/*.log
+*.pid
+tmp
+temp
+.tmp
+
+# Editor & OS files
+.vscode
+.idea
+.DS_Store
+Thumbs.db
+
+# Documentation & non-runtime scripts
+docs
+README.md
+client/README.md
+docker/scripts
+docker/mongo
+compose*.yaml

@@ -6,6 +6,39 @@ if (process.env.NODE_ENV !== "test" && process.env.VITEST !== "true") {
   dotenv.config();
 }
 
+const TRUST_PROXY_PRESETS = new Set(["loopback", "linklocal", "uniquelocal"]);
+
+/**
+ * Parses narrow Express reverse-proxy trust configuration, rejecting
+ * unrestricted values such as "true" or wildcards.
+ */
+function parseTrustProxyValue(
+  raw: string | undefined,
+): boolean | number | string | undefined {
+  if (raw === undefined) {
+    return false;
+  }
+
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed || trimmed === "false" || trimmed === "0") {
+    return false;
+  }
+
+  if (/^[1-5]$/.test(trimmed)) {
+    return Number(trimmed);
+  }
+
+  const tokens = trimmed
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (tokens.length > 0 && tokens.every((token) => TRUST_PROXY_PRESETS.has(token))) {
+    return tokens.join(",");
+  }
+
+  return undefined;
+}
+
 function parseBooleanFlag(defaultValue: boolean) {
   return z
     .union([z.boolean(), z.enum(["true", "false"])])
@@ -59,6 +92,15 @@ const envSchema = z.object({
 
   CLIENT_URL: z.url().default("http://localhost:5173"),
 
+  TRUST_PROXY: z
+    .string()
+    .optional()
+    .transform((value) => parseTrustProxyValue(value))
+    .refine(
+      (value): value is boolean | number | string => value !== undefined,
+      "TRUST_PROXY must be false, a hop count (1-5), or loopback/linklocal/uniquelocal",
+    ),
+
   MONGODB_URI: z
     .string()
     .trim()
@@ -86,6 +128,14 @@ const envSchema = z.object({
     .min(1)
     .regex(/^[a-zA-Z0-9_-]+$/, "Invalid authentication cookie name")
     .default("infralens_session"),
+
+  AUTH_COOKIE_SECURE: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z
+      .enum(["true", "false"])
+      .optional()
+      .transform((value) => (value === undefined ? undefined : value === "true")),
+  ),
 
   AWS_INTEGRATION_ENABLED: parseBooleanFlag(false),
 

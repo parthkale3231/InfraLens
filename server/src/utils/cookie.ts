@@ -4,7 +4,7 @@ import { env } from "../config/env.js";
 function getBaseAuthCookieOptions(): CookieOptions {
   return {
     httpOnly: true,
-    secure: env.NODE_ENV === "production",
+    secure: env.AUTH_COOKIE_SECURE ?? env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
   };
