@@ -1,4 +1,5 @@
 import {
+  Activity,
   AlertCircle,
   AlertTriangle,
   ArrowRight,
@@ -472,6 +473,59 @@ export function RootCauseAnalysisPanel({
                     </li>
                   ))}
                 </ul>
+              </CardContent>
+            </Card>
+          ) : null}
+
+          {analysis.monitoringEvidence && analysis.monitoringEvidence.length > 0 ? (
+            <Card data-testid="rca-monitoring-evidence">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-[14px]">
+                  <Activity aria-hidden="true" className="h-4 w-4 text-primary" />
+                  CloudWatch Monitoring Evidence (Supplementary, Non-Causal)
+                </CardTitle>
+                <CardDescription>
+                  Fresh cached CloudWatch observations along this dependency subgraph.
+                  Monitoring signals supplement recorded-health analysis without claiming
+                  confirmed causality.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {analysis.monitoringEvidence.map((obs) => (
+                  <div
+                    key={obs.resourceId}
+                    className="rounded-lg border border-border-subtle bg-elevated/40 p-3 text-[12px]"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          to={`/resources/${obs.resourceId}`}
+                          className="font-semibold text-foreground hover:text-primary"
+                        >
+                          {obs.resourceName}
+                        </Link>
+                        <Badge variant="neutral">{obs.region}</Badge>
+                        <StatusBadge status={obs.observedStatus} />
+                      </div>
+                      <span className="text-[11px] text-foreground-secondary">
+                        Path: {obs.dependencyPath.map((hop) => hop.name).join(" -> ")}
+                      </span>
+                    </div>
+                    <ul className="mt-2 space-y-1">
+                      {obs.evaluations.map((ev) => (
+                        <li
+                          key={`${obs.resourceId}-${ev.metric}`}
+                          className="text-foreground-secondary"
+                        >
+                          <strong className="text-foreground">{ev.metric}:</strong>{" "}
+                          {ev.observedValue}
+                          {ev.unit} (threshold {ev.thresholdOperator} {ev.threshold}
+                          {ev.unit}) — {ev.summary}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
               </CardContent>
             </Card>
           ) : null}

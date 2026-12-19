@@ -13,10 +13,17 @@
     "pretypecheck": "npm --prefix ../shared run build",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
     "lint": "eslint src tests vitest.config.ts --config ../eslint.config.mjs",
+    "migrate:resources": "tsx src/scripts/migrateResourceIndexes.ts",
     "pretest": "npm --prefix ../shared run build",
     "test": "vitest run"
   },
   "dependencies": {
+    "@aws-sdk/client-cloudwatch": "^3.1194.0",
+    "@aws-sdk/client-cost-explorer": "^3.1194.0",
+    "@aws-sdk/client-ec2": "^3.1193.0",
+    "@aws-sdk/client-rds": "^3.1193.0",
+    "@aws-sdk/client-s3": "^3.1193.0",
+    "@aws-sdk/client-sts": "^3.1193.0",
     "@infralens/shared": "0.1.0",
     "argon2": "^0.45.3",
     "cookie-parser": "^1.4.7",

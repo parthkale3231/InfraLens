@@ -45,6 +45,9 @@ export const RESOURCE_SORT_FIELDS = [
   "provider",
 ] as const;
 
+export const RESOURCE_SOURCES = ["MANUAL", "CLOUD_IMPORT"] as const;
+export const RESOURCE_SYNC_STATUSES = ["SYNCED", "STALE", "DISCONNECTED"] as const;
+
 export const MAX_MONTHLY_COST_CENTS = 10_000_000_000;
 export const MAX_RESOURCE_TAGS = 10;
 export const MAX_RESOURCE_METADATA_KEYS = 20;
@@ -54,12 +57,16 @@ export const resourceTypeSchema = z.enum(RESOURCE_TYPES);
 export const resourceEnvironmentSchema = z.enum(RESOURCE_ENVIRONMENTS);
 export const resourceStatusSchema = z.enum(RESOURCE_STATUSES);
 export const resourceSortFieldSchema = z.enum(RESOURCE_SORT_FIELDS);
+export const resourceSourceSchema = z.enum(RESOURCE_SOURCES);
+export const resourceSyncStatusSchema = z.enum(RESOURCE_SYNC_STATUSES);
 
 export type ResourceProvider = z.infer<typeof resourceProviderSchema>;
 export type ResourceType = z.infer<typeof resourceTypeSchema>;
 export type ResourceEnvironment = z.infer<typeof resourceEnvironmentSchema>;
 export type ResourceStatus = z.infer<typeof resourceStatusSchema>;
 export type ResourceSortField = z.infer<typeof resourceSortFieldSchema>;
+export type ResourceSource = z.infer<typeof resourceSourceSchema>;
+export type ResourceSyncStatus = z.infer<typeof resourceSyncStatusSchema>;
 
 export type ResourceMetadataValue = string | number | boolean;
 
@@ -205,6 +212,7 @@ export const createResourceSchema = z.strictObject({
     .max(50, "Region must not exceed 50 characters"),
   status: resourceStatusSchema.default("UNKNOWN"),
   monthlyCostUsd: monthlyCostUsdSchema.default("0.00"),
+  costEstimateSet: z.boolean().optional(),
   description: z
     .string()
     .trim()
@@ -233,6 +241,7 @@ export const updateResourceSchema = z
       .optional(),
     status: resourceStatusSchema.optional(),
     monthlyCostUsd: monthlyCostUsdSchema.optional(),
+    costEstimateSet: z.boolean().optional(),
     description: z
       .string()
       .trim()
@@ -259,6 +268,7 @@ export const resourceQuerySchema = z.strictObject({
   type: resourceTypeSchema.optional(),
   environment: resourceEnvironmentSchema.optional(),
   status: resourceStatusSchema.optional(),
+  source: resourceSourceSchema.optional(),
   sortBy: resourceSortFieldSchema.default("createdAt"),
   sortOrder: z.enum(["asc", "desc"]).default("desc"),
 });

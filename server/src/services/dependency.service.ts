@@ -1,5 +1,4 @@
 import {
-  formatCentsToUsd,
   type ResourceEnvironment,
   type ResourceProvider,
   type ResourceStatus,
@@ -10,6 +9,7 @@ import { logger } from "../config/logger.js";
 import { AppError } from "../errors/AppError.js";
 import { DependencyModel, type DependencyDto } from "../models/dependency.model.js";
 import { ResourceModel, type ResourceDto } from "../models/resource.model.js";
+import { toResourceDto } from "./resource.service.js";
 import { buildOwnedResourceFilter } from "../utils/authorization.js";
 import { withOwnerLock } from "../utils/ownerLock.js";
 import {
@@ -353,23 +353,7 @@ export async function getResourceDependencies(
       .filter((item): item is ResourceSummaryDto => item !== undefined),
   );
 
-  const resource: ResourceDto = {
-    id: resourceDoc._id.toString(),
-    name: resourceDoc.name,
-    provider: resourceDoc.provider,
-    type: resourceDoc.type,
-    environment: resourceDoc.environment,
-    region: resourceDoc.region,
-    status: resourceDoc.status,
-    monthlyCostUsd: formatCentsToUsd(resourceDoc.monthlyCostCents),
-    ...(resourceDoc.description !== undefined && {
-      description: resourceDoc.description,
-    }),
-    tags: resourceDoc.tags ?? [],
-    metadata: resourceDoc.metadata ?? {},
-    createdAt: resourceDoc.createdAt.toISOString(),
-    updatedAt: resourceDoc.updatedAt.toISOString(),
-  };
+  const resource: ResourceDto = toResourceDto(resourceDoc);
 
   return {
     resource,

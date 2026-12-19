@@ -142,6 +142,17 @@ docker compose --env-file .env.docker logs --tail=100 mongo
 - The `api` container connects via `MONGODB_URI` using the least-privilege application account, never the root administrator account.
 - Data persists across `docker compose restart api mongo` and `docker compose down` / `up -d`.
 
+### Existing Resource Index Migration (Upgrading Pre-AWS Volumes)
+
+When upgrading an existing MongoDB volume created prior to AWS Cloud Integration support, legacy `resources` documents lack a `source` field and retain the legacy unconditional unique index on `{ ownerId, environment, normalizedName }`. Run the non-destructive index migration inside the `api` container before importing AWS resources (inspect with dry-run first, then `--apply`):
+
+```bash
+docker compose --env-file .env.docker exec -T api node dist/scripts/migrateResourceIndexes.js
+docker compose --env-file .env.docker exec -T api node dist/scripts/migrateResourceIndexes.js --apply
+```
+
+This backfills `source: "MANUAL"`, builds the source-scoped partial unique indexes (`resource_manual_unique_name` and `resource_cloud_import_unique_identity`), and drops the legacy unconditional index only after verification. Fresh empty volumes initialize with the new partial unique indexes automatically.
+
 ## Container Smoke Tests
 
 Run the automated end-to-end API & SPA smoke suite through Nginx (`http://127.0.0.1:8080`):

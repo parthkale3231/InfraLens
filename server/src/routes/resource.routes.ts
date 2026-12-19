@@ -11,8 +11,10 @@ import {
   createResource,
   deleteResource,
   getResourceById,
+  getResourceMetrics,
   getResourceStats,
   listResources,
+  refreshResourceMetrics,
   updateResource,
 } from "../controllers/resource.controller.js";
 import { requireAuth } from "../middlewares/auth.middleware.js";
@@ -21,6 +23,7 @@ import {
   requireJsonContentType,
   requireOptionalJsonContentType,
 } from "../middlewares/csrf.middleware.js";
+import { cloudOperationRateLimiter } from "../middlewares/rateLimit.middleware.js";
 
 const resourceRouter = Router();
 
@@ -57,5 +60,13 @@ resourceRouter.delete(
 );
 resourceRouter.get("/:id/impact", getFailureImpact);
 resourceRouter.get("/:id/root-cause", getResourceRootCause);
+resourceRouter.get("/:id/metrics", getResourceMetrics);
+resourceRouter.post(
+  "/:id/metrics/refresh",
+  cloudOperationRateLimiter,
+  requireJsonContentType,
+  csrfProtection,
+  refreshResourceMetrics,
+);
 
 export default resourceRouter;

@@ -46,7 +46,11 @@ function DeleteResourceDialogContent({
       open
       onOpenChange={onOpenChange}
       title={`Delete "${resource.name}"?`}
-      description="This permanently removes the infrastructure resource from inventory. Any resources still linked by dependency edges must be disconnected first."
+      description={
+        resource.source === "CLOUD_IMPORT"
+          ? "This removes only the InfraLens inventory record. Your actual AWS resource will NOT be deleted or modified. Any linked dependency edges must be disconnected first."
+          : "This permanently removes the infrastructure resource from inventory. Any resources still linked by dependency edges must be disconnected first."
+      }
       confirmLabel="Delete Resource"
       loading={deleteMutation.isPending}
       errorMessage={errorMessage}

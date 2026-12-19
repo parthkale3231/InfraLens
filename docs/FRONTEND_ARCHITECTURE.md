@@ -29,7 +29,7 @@ client/
     │   ├── feedback/           # EmptyState, ErrorState, LoadingState
     │   ├── layout/             # AppShell (+ ActiveSimulationBanner), AppHeader (+ AccountMenu), Sidebar, MobileNavDrawer, navigation
     │   └── ui/                 # Button, IconButton, Card, Badge, StatusBadge, inputs, Tooltip
-    ├── features/               # Route modules (auth, overview, resources, topology, incidents, root-cause, simulations, settings, errors)
+    ├── features/               # Route modules (auth, overview, resources, topology, incidents, root-cause, simulations, integrations, settings, errors)
     ├── hooks/                  # useTheme, useLayoutPreferences, useApiHealthQuery, useOwnerQueryKeyScope, useDocumentTitle
     ├── lib/
     │   ├── api/                # Fetch wrapper (client.ts), friendly error translation (errorMessages.ts), system health (health.ts)

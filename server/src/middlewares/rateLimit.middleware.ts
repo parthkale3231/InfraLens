@@ -42,3 +42,18 @@ export const loginRateLimiter = createAuthRateLimiter({
   windowMs: DEFAULT_AUTH_WINDOW_MS,
   limit: env.NODE_ENV === "test" ? TEST_AUTH_LIMIT : PRODUCTION_AUTH_LIMIT,
 });
+
+export const cloudOperationRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: env.NODE_ENV === "test" ? 120 : 20,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  handler: (_req, res) => {
+    sendError(
+      res,
+      "Too many cloud discovery or synchronization requests. Please wait a moment and retry.",
+      "RATE_LIMIT_EXCEEDED",
+      429,
+    );
+  },
+});

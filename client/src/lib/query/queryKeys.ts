@@ -23,6 +23,8 @@ export const queryKeys = {
       [...queryKeys.resources.scoped(userId), "list", params] as const,
     detail: (userId: QueryUserScope, resourceId: string) =>
       [...queryKeys.resources.scoped(userId), "detail", resourceId] as const,
+    metrics: (userId: QueryUserScope, resourceId: string) =>
+      [...queryKeys.resources.scoped(userId), "metrics", resourceId] as const,
   },
   dependencies: {
     all: ["dependencies"] as const,
@@ -74,5 +76,21 @@ export const queryKeys = {
       [...queryKeys.simulations.scoped(userId), "list", params] as const,
     detail: (userId: QueryUserScope, simulationId: string) =>
       [...queryKeys.simulations.scoped(userId), "detail", simulationId] as const,
+  },
+  cloud: {
+    all: ["cloud"] as const,
+    scoped: (userId: QueryUserScope) =>
+      [...queryKeys.cloud.all, normalizeScope(userId)] as const,
+    connections: (userId: QueryUserScope) =>
+      [...queryKeys.cloud.scoped(userId), "connections"] as const,
+    connectionDetail: (userId: QueryUserScope, connectionId: string) =>
+      [...queryKeys.cloud.scoped(userId), "connection", connectionId] as const,
+    costs: (userId: QueryUserScope, connectionId: string) =>
+      [...queryKeys.cloud.scoped(userId), "costs", connectionId] as const,
+    monitoring: (
+      userId: QueryUserScope,
+      connectionId: string,
+      params: Record<string, unknown> = {},
+    ) => [...queryKeys.cloud.scoped(userId), "monitoring", connectionId, params] as const,
   },
 } as const;

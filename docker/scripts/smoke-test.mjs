@@ -414,6 +414,24 @@ async function runFullSmokeSuite(baseUrl, saveStatePath, waitTimeoutMs) {
   assert.equal(simActiveAfter.json?.data?.simulation, null);
   console.log("[18/21] Failure simulation recovery verified.");
 
+  // AWS integration disabled-by-default graceful handling
+  const cloudListRes = await clientA.request("/api/v1/cloud/connections");
+  assert.equal(cloudListRes.status, 200);
+  assert.equal(cloudListRes.json?.data?.config?.enabled, false);
+  assert.equal(cloudListRes.json?.data?.config?.costExplorerEnabled, false);
+  assert.equal(cloudListRes.json?.data?.config?.cloudWatchEnabled, false);
+  assert.deepEqual(cloudListRes.json?.data?.connections, []);
+
+  const cloudDisabledCreate = await clientA.request("/api/v1/cloud/connections", {
+    method: "POST",
+    body: { displayName: "Smoke AWS Disabled", regions: ["ap-south-1"] },
+  });
+  assert.equal(cloudDisabledCreate.status, 503);
+  assert.equal(cloudDisabledCreate.json?.code, "AWS_INTEGRATION_DISABLED");
+  console.log(
+    "[AWS] Disabled AWS integration endpoints handled gracefully (200 list / 503 AWS_INTEGRATION_DISABLED).",
+  );
+
   // 20 (part 1). Unauthorized & CSRF protections rejected
   const unauthMe = await anonClient.request("/api/v1/auth/me");
   assert.equal(unauthMe.status, 401);

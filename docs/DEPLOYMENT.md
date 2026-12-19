@@ -69,9 +69,18 @@ flowchart TB
 3. **IAM Workload Identity (No Static AWS Keys):**
    - Attach an EC2 Instance Profile (IAM Role) enforcing **IMDSv2** (`HttpTokens=required`, `HttpPutResponseHopLimit=2` if containers reach IMDS, or retrieve temporary credentials on host / ECS task role).
    - Never mount `~/.aws/credentials` into containers or embed `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` in `.env.docker`.
-   - Keep `AWS_INTEGRATION_ENABLED=false`, `AWS_CLOUDWATCH_ENABLED=false`, and `AWS_COST_EXPLORER_ENABLED=false` until the AWS integration modules are deployed and scoped IAM read-only policies (`ce:GetCostAndUsage`, `cloudwatch:GetMetricData`, etc.) are attached.
+   - Keep `AWS_INTEGRATION_ENABLED=false`, `AWS_CLOUDWATCH_ENABLED=false`, and `AWS_COST_EXPLORER_ENABLED=false` unless read-only cross-account `assume_role` discovery is intentionally enabled with `AWS_INTEGRATION_MODE=assume_role`, an explicit `AWS_INTEGRATION_ALLOWED_ROLE_ARNS` / `AWS_INTEGRATION_ALLOWED_ACCOUNT_IDS` allowlist, and empty `AWS_PROFILE` (production validation rejects `AWS_PROFILE` and non-`assume_role` modes).
 4. **Host Nginx & HTTPS:**
    - Terminate TLS 1.2/1.3 on host Nginx (or ALB) and proxy to `http://127.0.0.1:8080` with `X-Forwarded-Proto https` and `TRUST_PROXY=2` (ALB + container Nginx) or `TRUST_PROXY=1` (if host Nginx replaces or forwards single hop).
+5. **Existing MongoDB Resource Index Migration:**
+   - If upgrading an existing production MongoDB database from pre-AWS releases, inspect and apply the non-destructive partial unique index migration before enabling AWS discovery imports:
+
+```bash
+docker compose -f compose.external.yaml --env-file .env.docker.atlas exec -T api \
+  node dist/scripts/migrateResourceIndexes.js
+docker compose -f compose.external.yaml --env-file .env.docker.atlas exec -T api \
+  node dist/scripts/migrateResourceIndexes.js --apply
+```
 
 ## Backup, Recovery, and Rollback Strategy
 

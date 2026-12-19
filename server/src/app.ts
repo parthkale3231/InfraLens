@@ -6,6 +6,7 @@ import { logger } from "./config/logger.js";
 import { env } from "./config/env.js";
 import cookieParser from "cookie-parser";
 import authRouter from "./routes/auth.routes.js";
+import cloudRouter from "./routes/cloud.routes.js";
 import healthRouter from "./routes/health.routes.js";
 import incidentRouter from "./routes/incident.routes.js";
 import resourceRouter from "./routes/resource.routes.js";
@@ -58,6 +59,7 @@ app.use(cookieParser());
 app.use("/api/v1/health", healthRouter);
 app.use("/api/v1/auth", authRouter);
 app.use("/api/v1/resources", resourceRouter);
+app.use("/api/v1/cloud", cloudRouter);
 app.use("/api/v1/incidents", incidentRouter);
 app.use("/api/v1/simulations", simulationRouter);
 
