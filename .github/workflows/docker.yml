@@ -1,0 +1,100 @@
+name: InfraLens Docker Pipeline
+
+on:
+  push:
+    branches:
+      - main
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docker-verify:
+    name: Build and Verify Docker Stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Generate ephemeral CI environment
+        run: ./docker/scripts/setup-local-env.sh
+
+      - name: Validate Docker Compose configuration
+        run: |
+          docker compose --env-file .env.docker config --quiet
+          CLIENT_URL=https://app.example.com \
+          MONGODB_URI=mongodb+srv://user:placeholder@cluster.example.mongodb.net/infralens_prod \
+          JWT_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+            docker compose -f compose.external.yaml config --quiet
+
+      - name: Build API runtime image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          target: api-runtime
+          tags: infralens-api:local
+          load: true
+          cache-from: type=gha,scope=infralens-api
+          cache-to: type=gha,mode=max,scope=infralens-api
+
+      - name: Build Web runtime image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          target: web-runtime
+          tags: infralens-web:local
+          load: true
+          cache-from: type=gha,scope=infralens-web
+          cache-to: type=gha,mode=max,scope=infralens-web
+
+      - name: Start isolated container stack
+        run: docker compose --env-file .env.docker up -d --no-build
+
+      - name: Run deployment smoke tests
+        run: |
+          node docker/scripts/smoke-test.mjs \
+            --base-url=http://127.0.0.1:8080 \
+            --save-state=/tmp/infralens-smoke-state.json \
+            --wait-timeout-ms=90000
+
+      - name: Verify persistence across API and MongoDB restart
+        run: |
+          docker compose --env-file .env.docker restart api mongo
+          node docker/scripts/smoke-test.mjs \
+            --base-url=http://127.0.0.1:8080 \
+            --verify-persistence=/tmp/infralens-smoke-state.json \
+            --wait-timeout-ms=90000
+
+      - name: Collect sanitized diagnostics on failure
+        if: failure()
+        run: |
+          docker compose --env-file .env.docker ps
+          docker compose --env-file .env.docker logs --no-color --tail=100
+
+      - name: Clean up workflow containers and ephemeral secrets
+        if: always()
+        run: |
+          docker compose --env-file .env.docker down -v --remove-orphans || true
+          rm -f .env.docker /tmp/infralens-smoke-state.json
