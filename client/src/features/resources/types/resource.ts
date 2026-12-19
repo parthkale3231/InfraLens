@@ -1,4 +1,5 @@
 import type {
+  CloudMonitoringStatus,
   ImpactType,
   ResourceEnvironment,
   ResourceMetadataValue,
@@ -10,6 +11,35 @@ import type {
   ResourceType,
 } from "@infralens/shared";
 import type { PaginationState } from "@/components/common/TablePagination.tsx";
+import type {
+  MonitoringCoverageStatus,
+  MonitoringHealthEvaluationDto,
+} from "@/features/integrations/types/cloud.ts";
+
+export interface ResourceMonitoringMetricSummaryDto {
+  id: string;
+  label: string;
+  latestValue: number | null;
+  unit: string;
+  hasData: boolean;
+  stat: string;
+  latestTimestamp?: string;
+}
+
+export interface ResourceMonitoringSummaryDto {
+  hasSnapshot: boolean;
+  observedStatus: CloudMonitoringStatus;
+  lastEvaluatedStatus?: CloudMonitoringStatus;
+  coverageStatus: MonitoringCoverageStatus | "NOT_MONITORED";
+  stale: boolean;
+  partialData: boolean;
+  observedAt?: string;
+  fetchedAt?: string;
+  expiresAt?: string;
+  s3StorageClassCoverageNote?: string;
+  evaluations: MonitoringHealthEvaluationDto[];
+  metricsSummary: ResourceMonitoringMetricSummaryDto[];
+}
 
 export interface ResourceDto {
   id: string;
@@ -28,6 +58,7 @@ export interface ResourceDto {
   providerState?: string;
   syncStatus?: ResourceSyncStatus;
   lastSyncedAt?: string;
+  monitoring?: ResourceMonitoringSummaryDto;
   description?: string;
   tags: string[];
   metadata: Record<string, ResourceMetadataValue>;
@@ -40,15 +71,46 @@ export interface ResourceListResult {
   pagination: PaginationState;
 }
 
+export interface CachedAwsCostSummaryDto {
+  available: boolean;
+  connectionId?: string;
+  connectionName?: string;
+  maskedAccountId?: string;
+  currency?: string | null;
+  multiCurrencyDetected?: boolean;
+  currentMonthToDateAmount?: string | null;
+  estimated?: boolean;
+  fetchedAt?: string;
+  stale?: boolean;
+}
+
+export interface ResourceMonitoringCoverageStats {
+  supportedResources: number;
+  monitoredResources: number;
+  healthVerifiedResources: number;
+  capacityOnlyResources: number;
+  insufficientSignalResources: number;
+  staleSnapshotResources: number;
+  unmonitoredResources: number;
+  coveragePercentage: number;
+}
+
 export interface ResourceStatsResult {
   totalResources: number;
   healthyResources: number;
   warningResources: number;
   criticalResources: number;
   unknownResources: number;
+  observedHealthResources?: number;
+  healthCoveragePercentage?: number;
   healthPercentage: number;
+  monitoringCoverage?: ResourceMonitoringCoverageStats;
   monthlyCostUsd: string;
   annualCostUsd: string;
+  costEstimatedResources?: number;
+  unsetCostResources?: number;
+  costCoveragePercentage?: number;
+  cachedAwsCostSummary?: CachedAwsCostSummaryDto;
   byProvider: Record<string, number>;
   byEnvironment: Record<string, number>;
   byType: Record<string, number>;

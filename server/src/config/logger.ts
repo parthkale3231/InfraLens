@@ -43,7 +43,7 @@ export function createLogger(destination?: pino.DestinationStream): pino.Logger 
           "*.*.SessionToken",
           "*.*.Credentials",
           '*.headers["x-amz-security-token"]',
-          '*.headers.authorization',
+          "*.headers.authorization",
         ],
         censor: "[REDACTED]",
       },

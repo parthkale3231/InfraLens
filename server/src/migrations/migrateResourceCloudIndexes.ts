@@ -29,9 +29,7 @@ function isLegacyManualUniqueIndex(index: MongoIndexInfo): boolean {
     Object.keys(key).length === 3;
 
   return (
-    matchesKey &&
-    index.unique === true &&
-    index.partialFilterExpression === undefined
+    matchesKey && index.unique === true && index.partialFilterExpression === undefined
   );
 }
 
@@ -188,4 +186,3 @@ export async function migrateResourceCloudIndexes(
     legacyIndexDropped,
   };
 }
-

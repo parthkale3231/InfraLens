@@ -39,6 +39,7 @@ import {
   useUpdateResourceMutation,
 } from "../hooks/useResources.ts";
 import type { ResourceDto, ResourceMutationPayload } from "../types/resource.ts";
+import { ObservedHealthBadge, ProviderStateBadge } from "./ResourceHealthIndicators.tsx";
 
 const SENSITIVE_METADATA_KEY_PATTERN =
   /password|passwd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|credential|auth|jwt|cookie|session/i;
@@ -399,7 +400,7 @@ function ResourceFormDrawerContent({
           </div>
 
           <div>
-            <Label htmlFor="resource-status">Recorded Health Status</Label>
+            <Label htmlFor="resource-status">Recorded Health Status (Manual)</Label>
             <Select id="resource-status" className="mt-1.5" {...form.register("status")}>
               {RESOURCE_STATUSES.map((status: ResourceStatus) => (
                 <option key={status} value={status}>
@@ -407,6 +408,23 @@ function ResourceFormDrawerContent({
                 </option>
               ))}
             </Select>
+            <p className="mt-1 text-[11px] text-foreground-secondary">
+              Manual assessment preserved across AWS cloud sync and CloudWatch refreshes.
+            </p>
+            {isCloudImported && resource ? (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5 rounded-md border border-border-subtle bg-elevated/45 px-2.5 py-1.5 text-[11px]">
+                <span className="text-foreground-secondary">AWS:</span>
+                <ProviderStateBadge
+                  providerState={resource.providerState}
+                  resourceType={resource.type}
+                />
+                <span className="text-foreground-secondary">· CloudWatch:</span>
+                <ObservedHealthBadge
+                  resourceType={resource.type}
+                  monitoring={resource.monitoring}
+                />
+              </div>
+            ) : null}
           </div>
         </div>
 

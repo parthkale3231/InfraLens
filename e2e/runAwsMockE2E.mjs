@@ -19,6 +19,14 @@ const CLOUD_SVC_PATH = path.join(
   "services",
   "cloudConnection.service.js",
 );
+const AWS_FACTORY_PATH = path.join(
+  REPO_ROOT,
+  "server",
+  "dist",
+  "integrations",
+  "aws",
+  "awsClientFactory.js",
+);
 
 const ALLOWED_ACCOUNT = "123456789012";
 const ALLOWED_ROLE_ARN = `arn:aws:iam::${ALLOWED_ACCOUNT}:role/InfraLensReadOnlyRole`;
@@ -36,12 +44,15 @@ const MIME_TYPES = {
 
 function parseCliArgs(argv) {
   let skipBuild = false;
+  let screenshotsDir = null;
   for (const arg of argv) {
     if (arg === "--skip-build") {
       skipBuild = true;
+    } else if (arg.startsWith("--screenshots-dir=")) {
+      screenshotsDir = arg.slice("--screenshots-dir=".length).trim() || null;
     }
   }
-  return { skipBuild };
+  return { skipBuild, screenshotsDir };
 }
 
 function findChromeExecutable() {
@@ -129,8 +140,9 @@ function createStaticAndProxyServer(apiPort) {
 }
 
 class CdpClient {
-  constructor(wsUrl) {
+  constructor(wsUrl, screenshotsDir) {
     this.wsUrl = wsUrl;
+    this.screenshotsDir = screenshotsDir;
     this.idCounter = 1;
     this.pending = new Map();
     this.pageErrors = [];
@@ -160,9 +172,11 @@ class CdpClient {
         msg.method === "Runtime.consoleAPICalled" &&
         msg.params.type === "error"
       ) {
-        this.consoleErrors.push(
-          (msg.params.args || []).map((a) => a.value ?? "").join(" "),
-        );
+        const text = (msg.params.args || []).map((a) => a.value ?? "").join(" ");
+        // Ignore expected simulated permission-error fetch log during negative scenario verification
+        if (!text.includes("403")) {
+          this.consoleErrors.push(text);
+        }
       } else if (msg.method === "Network.responseReceived") {
         const st = msg.params.response?.status;
         if (st >= 500 && (msg.params.response?.url || "").includes("/api/")) {
@@ -224,27 +238,95 @@ class CdpClient {
     })()`);
   }
 
+  async setSelectValue(selector, value) {
+    await this.eval(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el) throw new Error('Select not found: ' + ${JSON.stringify(selector)});
+      el.value = ${JSON.stringify(value)};
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+  }
+
   async clickButton(text) {
     const ok = await this.eval(`(() => {
-      const el = [...document.querySelectorAll('button, a')].find((b) => b.innerText.trim().includes(${JSON.stringify(text)}));
+      const candidates = [...document.querySelectorAll('button, a')];
+      const el = candidates.find((b) => b.innerText.trim().includes(${JSON.stringify(text)}) && !b.disabled);
       if (!el) return false;
       el.click();
       return true;
     })()`);
     if (!ok) {
-      throw new Error(`Button not found: ${text}`);
+      throw new Error(`Button not found or disabled: ${text}`);
     }
     await delay(150);
+  }
+
+  async waitForToastsGone() {
+    await this.waitFor(
+      `document.querySelectorAll('[data-sonner-toast]').length === 0`,
+      "toasts cleared",
+      10000,
+    ).catch(() => undefined);
+    await delay(250);
+  }
+
+  async setTheme(theme) {
+    await this.eval(`(() => {
+      localStorage.setItem('infralens.theme', ${JSON.stringify(theme)});
+      document.documentElement.classList.remove('dark', 'light');
+      document.documentElement.classList.add(${JSON.stringify(theme)});
+      document.documentElement.dataset.theme = ${JSON.stringify(theme)};
+    })()`);
+    await delay(200);
+  }
+
+  async setViewport(width, height, mobile = false) {
+    await this.send("Emulation.setDeviceMetricsOverride", {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile,
+    });
+    await delay(250);
+  }
+
+  async scrollToElementByText(text) {
+    await this.eval(`(() => {
+      const els = [...document.querySelectorAll('h1, h2, h3, div, p, span')];
+      const target = els.find((e) => e.textContent && e.textContent.trim().includes(${JSON.stringify(text)}));
+      if (target) target.scrollIntoView({ behavior: 'instant', block: 'center' });
+    })()`);
+    await delay(200);
+  }
+
+  async capture(name) {
+    if (!this.screenshotsDir) return;
+    await this.waitForToastsGone();
+    await delay(250);
+    const { data } = await this.send("Page.captureScreenshot", { format: "png" });
+    fs.mkdirSync(this.screenshotsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(this.screenshotsDir, `${name}.png`),
+      Buffer.from(data, "base64"),
+    );
   }
 }
 
 async function main() {
-  const { skipBuild } = parseCliArgs(process.argv.slice(2));
+  const { skipBuild, screenshotsDir } = parseCliArgs(process.argv.slice(2));
   if (!skipBuild) {
-    const buildRes = spawnSync(process.platform === "win32" ? "npm.cmd" : "npm", ["run", "build"], {
-      cwd: REPO_ROOT,
-      stdio: "inherit",
-    });
+    const buildRes = spawnSync(
+      process.platform === "win32" ? "npm.cmd" : "npm",
+      ["run", "build"],
+      {
+        cwd: REPO_ROOT,
+        stdio: "inherit",
+        shell: process.platform === "win32",
+      },
+    );
+    if (buildRes.error) {
+      throw buildRes.error;
+    }
     if (buildRes.status !== 0) {
       process.exit(buildRes.status ?? 1);
     }
@@ -276,13 +358,167 @@ async function main() {
   process.env.AWS_INTEGRATION_ALLOWED_ROLE_ARNS = ALLOWED_ROLE_ARN;
   process.env.AWS_INTEGRATION_ALLOWED_ACCOUNT_IDS = ALLOWED_ACCOUNT;
   process.env.AWS_INTEGRATION_ALLOWED_REGIONS = "ap-south-1,us-east-1";
+  process.env.AWS_COST_EXPLORER_ENABLED = "false";
+  process.env.AWS_CLOUDWATCH_ENABLED = "true";
 
+  const { env } = await import(
+    pathToFileURL(path.join(REPO_ROOT, "server", "dist", "config", "env.js")).href
+  );
   const { connectDatabase, disconnectDatabase } = await import(
     pathToFileURL(SERVER_DB_PATH).href
   );
   const { setCloudProviderAdapterForTesting, resetCloudProviderAdapterForTesting } =
     await import(pathToFileURL(CLOUD_SVC_PATH).href);
+  const { setAwsClientFactoryForTesting, resetAwsClientFactoryForTesting } = await import(
+    pathToFileURL(AWS_FACTORY_PATH).href
+  );
   const { default: app } = await import(pathToFileURL(SERVER_APP_PATH).href);
+
+  let denyNextCloudWatchCall = false;
+
+  setAwsClientFactoryForTesting({
+    createStsClient: (_r, creds) => ({
+      send: async () =>
+        creds
+          ? { Account: ALLOWED_ACCOUNT }
+          : {
+              Credentials: {
+                AccessKeyId: "ASIAIOSFODNN7EXAMPLE",
+                SecretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+                SessionToken: "mock-e2e-session-token",
+              },
+            },
+    }),
+    createEc2Client: () => ({ send: async () => ({ Reservations: [] }) }),
+    createRdsClient: () => ({ send: async () => ({ DBInstances: [] }) }),
+    createS3Client: () => ({ send: async () => ({ Buckets: [] }) }),
+    createCostExplorerClient: () => ({
+      send: async () => {
+        const now = new Date();
+        const y = now.getUTCFullYear();
+        const m = String(now.getUTCMonth() + 1).padStart(2, "0");
+        const prevM = String(now.getUTCMonth() === 0 ? 12 : now.getUTCMonth()).padStart(
+          2,
+          "0",
+        );
+        const prevY = now.getUTCMonth() === 0 ? y - 1 : y;
+        return {
+          ResultsByTime: [
+            {
+              TimePeriod: { Start: `${prevY}-${prevM}-01`, End: `${prevY}-${prevM}-02` },
+              Estimated: false,
+              Groups: [
+                {
+                  Keys: ["Amazon Relational Database Service"],
+                  Metrics: { UnblendedCost: { Amount: "18.50", Unit: "USD" } },
+                },
+              ],
+            },
+            {
+              TimePeriod: { Start: `${y}-${m}-01`, End: `${y}-${m}-02` },
+              Estimated: false,
+              Groups: [
+                {
+                  Keys: ["Amazon EC2"],
+                  Metrics: { UnblendedCost: { Amount: "24.20", Unit: "USD" } },
+                },
+                {
+                  Keys: ["Amazon Relational Database Service"],
+                  Metrics: { UnblendedCost: { Amount: "19.80", Unit: "USD" } },
+                },
+                {
+                  Keys: ["Amazon Simple Storage Service"],
+                  Metrics: { UnblendedCost: { Amount: "4.15", Unit: "USD" } },
+                },
+              ],
+            },
+            {
+              TimePeriod: { Start: `${y}-${m}-02`, End: `${y}-${m}-03` },
+              Estimated: true,
+              Groups: [
+                {
+                  Keys: ["Amazon EC2"],
+                  Metrics: { UnblendedCost: { Amount: "28.40", Unit: "USD" } },
+                },
+                {
+                  Keys: ["AWS Cost Explorer"],
+                  Metrics: { UnblendedCost: { Amount: "0.02", Unit: "USD" } },
+                },
+              ],
+            },
+          ],
+        };
+      },
+    }),
+    createCloudWatchClient: () => ({
+      send: async (cmd) => {
+        if (denyNextCloudWatchCall) {
+          const err = new Error("AccessDenied");
+          err.name = "AccessDenied";
+          err.$metadata = { httpStatusCode: 403 };
+          throw err;
+        }
+        const nowMs = Date.now();
+        const t1 = new Date(nowMs - 10 * 60 * 1000);
+        const t2 = new Date(nowMs - 5 * 60 * 1000);
+        const results = (cmd.input.MetricDataQueries ?? []).map((q) => {
+          const m = q.MetricStat?.Metric?.MetricName;
+          if (m === "CPUUtilization") {
+            const isEc2 = q.MetricStat?.Metric?.Namespace === "AWS/EC2";
+            return {
+              Id: q.Id,
+              Timestamps: [t1, t2],
+              Values: isEc2 ? [76.4, 81.2] : [38.0, 41.5],
+            };
+          }
+          if (m === "NetworkIn") {
+            return { Id: q.Id, Timestamps: [t1, t2], Values: [420000, 515000] };
+          }
+          if (m === "NetworkOut") {
+            return { Id: q.Id, Timestamps: [t1, t2], Values: [185000, 210000] };
+          }
+          if (m === "StatusCheckFailed") {
+            return { Id: q.Id, Timestamps: [t1, t2], Values: [0, 0] };
+          }
+          if (m === "DatabaseConnections") {
+            return { Id: q.Id, Timestamps: [t1, t2], Values: [18, 22] };
+          }
+          if (m === "FreeStorageSpace") {
+            return {
+              Id: q.Id,
+              Timestamps: [t1, t2],
+              Values: [42949672960, 42949672960],
+            };
+          }
+          if (m === "FreeableMemory") {
+            return { Id: q.Id, Timestamps: [t1, t2], Values: [2147483648, 2147483648] };
+          }
+          if (m === "ReadLatency") {
+            return { Id: q.Id, Timestamps: [t1, t2], Values: [0.0022, 0.0025] };
+          }
+          if (m === "WriteLatency") {
+            return { Id: q.Id, Timestamps: [t1, t2], Values: [0.0038, 0.0041] };
+          }
+          if (m === "BucketSizeBytes") {
+            return {
+              Id: q.Id,
+              Timestamps: [new Date(nowMs - 86400_000), new Date(nowMs)],
+              Values: [2684354560, 3221225472],
+            };
+          }
+          if (m === "NumberOfObjects") {
+            return {
+              Id: q.Id,
+              Timestamps: [new Date(nowMs - 86400_000), new Date(nowMs)],
+              Values: [1420, 1685],
+            };
+          }
+          return { Id: q.Id, Timestamps: [], Values: [] };
+        });
+        return { MetricDataResults: results };
+      },
+    }),
+  });
 
   let syncRunCount = 0;
 
@@ -304,15 +540,15 @@ async function main() {
             service: "RDS",
             region: target.regions[0] ?? "ap-south-1",
             status: "SUCCEEDED",
-            discoveredCount: 0,
-            message: "Discovered 0 RDS DB instances.",
+            discoveredCount: 1,
+            message: "Discovered 1 RDS DB instance.",
           },
           {
             service: "S3",
             region: target.regions[0] ?? "ap-south-1",
             status: "SUCCEEDED",
-            discoveredCount: 0,
-            message: "Discovered 0 S3 buckets.",
+            discoveredCount: 1,
+            message: "Discovered 1 S3 bucket.",
           },
         ],
       };
@@ -341,10 +577,59 @@ async function main() {
             tags: [],
             metadata: { awsResourceId: "i-0mockec2", instanceType: "t3.small" },
           },
+          {
+            discoveryKey: `AWS:${ALLOWED_ACCOUNT}:ap-south-1:RDS:orders-mock-rds`,
+            name: "orders-mock-rds",
+            provider: "AWS",
+            type: "RDS",
+            region: "ap-south-1",
+            cloudAccountId: ALLOWED_ACCOUNT,
+            cloudScope: "ap-south-1",
+            externalResourceId: "orders-mock-rds",
+            providerState: "available",
+            status: "UNKNOWN",
+            monthlyCostUsd: "0.00",
+            costEstimateSet: false,
+            tags: [],
+            metadata: { awsResourceId: "orders-mock-rds", engine: "postgres" },
+          },
+          {
+            discoveryKey: `AWS:${ALLOWED_ACCOUNT}:global:S3:infralens-mock-artifacts`,
+            name: "infralens-mock-artifacts",
+            provider: "AWS",
+            type: "S3",
+            region: "ap-south-1",
+            cloudAccountId: ALLOWED_ACCOUNT,
+            cloudScope: "global",
+            externalResourceId: "infralens-mock-artifacts",
+            providerState: "bucket-present",
+            status: "UNKNOWN",
+            monthlyCostUsd: "0.00",
+            costEstimateSet: false,
+            tags: [],
+            metadata: {
+              awsResourceId: "infralens-mock-artifacts",
+              bucketRegion: "ap-south-1",
+            },
+          },
         ],
         serviceChecks: [
           {
             service: "EC2",
+            region: "ap-south-1",
+            status: "SUCCEEDED",
+            discoveredCount: 1,
+            message: "OK",
+          },
+          {
+            service: "RDS",
+            region: "ap-south-1",
+            status: "SUCCEEDED",
+            discoveredCount: 1,
+            message: "OK",
+          },
+          {
+            service: "S3",
             region: "ap-south-1",
             status: "SUCCEEDED",
             discoveredCount: 1,
@@ -360,20 +645,29 @@ async function main() {
       syncRunCount += 1;
       const discovery = await this.discoverResources();
       if (syncRunCount >= 2 && existing[0]) {
-        // Second sync simulates instance termination/removal -> STALE state
         return {
-          discovery: { ...discovery, resources: [] },
-          matchedResourceIds: new Map(),
+          discovery: {
+            ...discovery,
+            resources: discovery.resources.slice(1),
+          },
+          matchedResourceIds: new Map(
+            existing.slice(1).map((item, i) => [item.id, discovery.resources[i + 1]]),
+          ),
           newlyDiscovered: [],
           missingResourceIds: [existing[0].id],
         };
       }
       const matched = new Map();
-      if (existing[0]) {
-        matched.set(existing[0].id, {
-          ...discovery.resources[0],
-          providerState: "stopped",
-        });
+      for (const item of existing) {
+        const found = discovery.resources.find(
+          (r) => r.externalResourceId === item.externalResourceId,
+        );
+        if (found) {
+          matched.set(item.id, {
+            ...found,
+            providerState: found.type === "EC2" ? "stopped" : found.providerState,
+          });
+        }
       }
       return {
         discovery,
@@ -402,6 +696,9 @@ async function main() {
       `--remote-debugging-port=${debugPort}`,
       `--user-data-dir=${userDataDir}`,
       "--window-size=1440,900",
+      "--no-first-run",
+      "--no-default-browser-check",
+      ...(process.platform === "linux" ? ["--no-sandbox"] : []),
       "about:blank",
     ],
     { stdio: "ignore" },
@@ -426,12 +723,14 @@ async function main() {
       throw new Error("Could not connect to headless Chrome DevTools target.");
     }
 
-    cdp = new CdpClient(pageTarget.webSocketDebuggerUrl);
+    cdp = new CdpClient(pageTarget.webSocketDebuggerUrl, screenshotsDir);
     await cdp.connect();
+    await cdp.setViewport(1440, 900, false);
 
+    // Register user & onboard connection
     await cdp.send("Page.navigate", { url: `${uiOrigin}/register` });
-    await cdp.waitFor('document.querySelector(\'input[name="name"]\')', "register form");
-    await cdp.setInputValue('input[name="name"]', "Cloud Tester");
+    await cdp.waitFor("document.querySelector('input[name=\"name\"]')", "register form");
+    await cdp.setInputValue('input[name="name"]', "Cloud FinOps Tester");
     await cdp.setInputValue('input[name="email"]', "aws.mock.e2e@example.com");
     await cdp.setInputValue('input[name="password"]', "InfraLens@2026!");
     await cdp.setInputValue('input[name="confirmPassword"]', "InfraLens@2026!");
@@ -451,22 +750,122 @@ async function main() {
     await cdp.clickButton("Proceed to Discovery");
     await cdp.clickButton("Discover Resources");
     await cdp.waitForText("aws-checkout-ec2");
-    await cdp.clickButton("Import Selected (1)");
-    await cdp.waitForText("Imported resources: 1");
+    await cdp.clickButton("Import Selected (3)");
+    await cdp.waitForText("Imported resources: 3");
 
-    // First sync updates providerState without losing resource
+    // Disabled billing screen check & screenshot
+    await cdp.clickButton("Cost Analytics");
+    await cdp.waitForText("AWS Cost Explorer Feature Disabled");
+    await cdp.capture("14-billing-disabled");
+
+    // Enable Cost Explorer in test runtime and refresh via confirmation modal
+    env.AWS_COST_EXPLORER_ENABLED = true;
+    await cdp.send("Page.reload", { ignoreCache: true });
+    await cdp.waitForText("No Cached AWS Billing Data Yet");
+    await cdp.clickButton("Refresh Costs");
+    await cdp.waitForText("Confirm Billable AWS Cost Explorer Refresh");
+    await cdp.clickButton("Refresh AWS Costs");
+    await cdp.waitForText("$76.57");
+    const hasNegZero = await cdp.eval(`document.body.innerText.includes("-$0.00")`);
+    if (hasNegZero) {
+      throw new Error("Unexpected -$0.00 rendered on Cost Analytics page.");
+    }
+
+    await cdp.setTheme("dark");
+    await cdp.capture("01-cost-analytics-dark");
+    await cdp.scrollToElementByText("Daily Expenditure Trend");
+    await cdp.capture("03-daily-cost-trend");
+    await cdp.scrollToElementByText("Service-Wise Expenditure");
+    await cdp.capture("04-service-cost-breakdown");
+
+    await cdp.setTheme("light");
+    await cdp.eval("window.scrollTo(0, 0)");
+    await delay(200);
+    await cdp.capture("02-cost-analytics-light");
+
+    await cdp.setViewport(390, 844, true);
+    await cdp.setTheme("dark");
+    const mobileCostOverflow = await cdp.eval(
+      `document.documentElement.scrollWidth > window.innerWidth + 2`,
+    );
+    if (mobileCostOverflow) {
+      throw new Error("Horizontal overflow on mobile Cost Analytics view.");
+    }
+    await cdp.capture("12-mobile-cost-analytics");
+    await cdp.setViewport(1440, 900, false);
+
+    // Dashboard unknown health & unset cost + separate cached AWS cost check
+    await cdp.clickButton("Overview");
+    await cdp.waitForText("Unknown Health");
+    await cdp.waitForText("No health observations available");
+    await cdp.waitForText("No estimates available");
+    await cdp.waitForText("Monitoring Coverage");
+    await cdp.capture("10-dashboard-unknown-health");
+    await cdp.capture("11-dashboard-unset-costs");
+
+    // Monitoring permission error scenario first
+    denyNextCloudWatchCall = true;
+    await cdp.clickButton("Monitoring");
+    await cdp.waitForText("CloudWatch Monitoring");
+    await cdp.clickButton("Refresh Metrics");
+    await cdp.waitForText("Confirm AWS CloudWatch Metrics Refresh");
+    await cdp.clickButton("Refresh CloudWatch Metrics");
+    await cdp.waitForText("AWS denied cloudwatch:GetMetricData");
+    await cdp.capture("15-monitoring-permission-error");
+    await cdp.clickButton("Cancel");
+
+    // Now succeed CloudWatch metrics retrieval
+    denyNextCloudWatchCall = false;
+    await cdp.clickButton("Refresh Metrics");
+    await cdp.waitForText("Confirm AWS CloudWatch Metrics Refresh");
+    await cdp.clickButton("Refresh CloudWatch Metrics");
+    await cdp.waitForText("aws-checkout-ec2");
+    await cdp.capture("05-monitoring-overview");
+
+    await cdp.scrollToElementByText("aws-checkout-ec2");
+    await cdp.capture("06-ec2-monitoring");
+    await cdp.scrollToElementByText("orders-mock-rds");
+    await cdp.capture("07-rds-monitoring");
+    await cdp.scrollToElementByText("infralens-mock-artifacts");
+    await cdp.capture("08-s3-storage-monitoring");
+
+    await cdp.setViewport(390, 844, true);
+    await cdp.eval("window.scrollTo(0, 0)");
+    await cdp.capture("13-mobile-monitoring");
+    await cdp.setViewport(1440, 900, false);
+
+    // Resource detail CloudWatch panel
+    await cdp.clickButton("aws-checkout-ec2");
+    await cdp.waitForText("AWS CloudWatch Monitoring (Cached)");
+    await cdp.scrollToElementByText("AWS CloudWatch Monitoring (Cached)");
+    await cdp.capture("09-resource-monitoring-details");
+
+    // Sync -> Stale warning check -> Disconnect
+    await cdp.clickButton("Cloud Integrations");
+    await cdp.waitForText("AWS Test Staging");
     await cdp.clickButton("Sync Now");
     await cdp.waitForText("Updated 1");
-
-    // Second sync transitions missing instance to STALE and checks warning banner in ResourcesPage
     await cdp.clickButton("Sync Now");
     await cdp.waitForText("Stale 1");
 
     await cdp.clickButton("View Imported Resources");
-    await cdp.waitForText("aws-checkout-ec2");
-    await cdp.waitForText("AWS Import");
-    await cdp.waitForText("Unset estimate");
     await cdp.waitForText("Stale Cloud Resources Detected");
+    await cdp.waitForText("Present");
+    await cdp.waitForText("Health Unverified");
+    const overflow = await cdp.eval(
+      `document.documentElement.scrollWidth > window.innerWidth + 2`,
+    );
+    if (overflow) {
+      throw new Error("Unexpected horizontal overflow detected on Resources table.");
+    }
+    await cdp.eval(
+      `document.querySelector('button[aria-label="Inspect health details for infralens-mock-artifacts"]')?.click()`,
+    );
+    await cdp.waitForText("Capacity Metrics Available");
+    await cdp.waitForText("AWS Provider State");
+    await cdp.eval(
+      `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`,
+    );
 
     await cdp.clickButton("Cloud Integrations");
     await cdp.waitForText("AWS Test Staging");
@@ -485,12 +884,18 @@ async function main() {
       );
     }
     console.log(
-      "MOCKED AWS BROWSER E2E PASSED (0 errors, full lifecycle + stale UI warning verified).",
+      "MOCKED AWS BROWSER E2E PASSED (0 errors, discovery, costs, monitoring, dashboard, stale & disconnect verified).",
     );
   } finally {
+    resetAwsClientFactoryForTesting();
     resetCloudProviderAdapterForTesting();
     try {
       await cdp?.send("Browser.close");
+    } catch {
+      // ignore
+    }
+    try {
+      cdp?.ws?.close();
     } catch {
       // ignore
     }
@@ -503,7 +908,14 @@ async function main() {
     await new Promise((r) => apiServer.close(r));
     await disconnectDatabase();
     await mongod.stop();
-    fs.rmSync(userDataDir, { recursive: true, force: true });
+    for (let attempt = 0; attempt < 10; attempt++) {
+      try {
+        fs.rmSync(userDataDir, { recursive: true, force: true });
+        break;
+      } catch {
+        await delay(300);
+      }
+    }
   }
 }
 
@@ -511,4 +923,3 @@ main().catch((err) => {
   console.error(err);
   process.exit(1);
 });
-

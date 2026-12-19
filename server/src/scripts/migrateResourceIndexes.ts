@@ -33,4 +33,3 @@ run().catch((err) => {
   console.error("Resource index migration failed:", err);
   process.exit(1);
 });
-

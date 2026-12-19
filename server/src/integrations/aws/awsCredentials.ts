@@ -21,17 +21,51 @@ export interface AssumedAwsSession {
 
 const ROLE_SESSION_DURATION_SECONDS = 900;
 
+export const AWS_DISCOVERY_READ_ONLY_ACTIONS = [
+  "ec2:DescribeInstances",
+  "rds:DescribeDBInstances",
+  "s3:ListAllMyBuckets",
+] as const;
+
 export const AWS_READ_ONLY_SESSION_POLICY = JSON.stringify({
   Version: "2012-10-17",
   Statement: [
     {
       Sid: "InfraLensReadOnlyInventorySessionPolicy",
       Effect: "Allow",
-      Action: ["ec2:DescribeInstances", "rds:DescribeDBInstances", "s3:ListAllMyBuckets"],
+      Action: [...AWS_DISCOVERY_READ_ONLY_ACTIONS],
       Resource: "*",
     },
   ],
 });
+
+/**
+ * Builds the restrictive STS AssumeRole inline session policy scoped dynamically to enabled
+ * read-only capabilities so disabled optional features are never permitted on assumed sessions.
+ */
+export function buildAwsReadOnlySessionPolicy(
+  config: Pick<AwsIntegrationRuntimeConfig, "costExplorerEnabled" | "cloudWatchEnabled">,
+): string {
+  const actions: string[] = [...AWS_DISCOVERY_READ_ONLY_ACTIONS];
+  if (config.costExplorerEnabled) {
+    actions.push("ce:GetCostAndUsage");
+  }
+  if (config.cloudWatchEnabled) {
+    actions.push("cloudwatch:GetMetricData");
+  }
+
+  return JSON.stringify({
+    Version: "2012-10-17",
+    Statement: [
+      {
+        Sid: "InfraLensReadOnlyInventorySessionPolicy",
+        Effect: "Allow",
+        Action: actions,
+        Resource: "*",
+      },
+    ],
+  });
+}
 
 export function assertAwsIntegrationEnabled(config: AwsIntegrationRuntimeConfig): void {
   if (!config.enabled) {
@@ -162,13 +196,14 @@ export async function assumeCustomerReadOnlyRole(
   let assumedArn: string;
 
   try {
+    const sessionPolicy = buildAwsReadOnlySessionPolicy(config);
     const assumeResp = await baseStsClient.send(
       new AssumeRoleCommand({
         RoleArn: target.roleArn,
         RoleSessionName: buildRoleSessionName(target.connectionId),
         ExternalId: target.externalId,
         DurationSeconds: ROLE_SESSION_DURATION_SECONDS,
-        Policy: AWS_READ_ONLY_SESSION_POLICY,
+        Policy: sessionPolicy,
       }),
       { abortSignal: AbortSignal.timeout(config.requestTimeoutMs) },
     );
@@ -248,6 +283,7 @@ export async function verifyCustomerRoleExternalIdPolicy(
   const validSession = await assumeCustomerReadOnlyRole(target, clientFactory, config);
   const baseStsClient = clientFactory.createStsClient(config.defaultRegion);
   const sessionName = buildRoleSessionName(target.connectionId);
+  const sessionPolicy = buildAwsReadOnlySessionPolicy(config);
 
   const probeCases: Array<{
     label: string;
@@ -275,7 +311,7 @@ export async function verifyCustomerRoleExternalIdPolicy(
           RoleSessionName: sessionName,
           ...(probe.externalId ? { ExternalId: probe.externalId } : {}),
           DurationSeconds: ROLE_SESSION_DURATION_SECONDS,
-          Policy: AWS_READ_ONLY_SESSION_POLICY,
+          Policy: sessionPolicy,
         }),
         { abortSignal: AbortSignal.timeout(config.requestTimeoutMs) },
       );

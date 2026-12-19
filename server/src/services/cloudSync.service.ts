@@ -306,10 +306,7 @@ export async function importDiscoveredResources(
   }
 
   // Verify the preview still matches current connection identity & server allowlist/region policies.
-  if (
-    connection.accountId &&
-    preview.verifiedAccountId !== connection.accountId
-  ) {
+  if (connection.accountId && preview.verifiedAccountId !== connection.accountId) {
     throw new AppError(
       "Discovery preview no longer matches the configured AWS account. Run Discover Resources again.",
       409,
@@ -317,11 +314,7 @@ export async function importDiscoveredResources(
     );
   }
 
-  assertApprovedRoleTarget(
-    connection.roleArn!,
-    preview.verifiedAccountId,
-    runtimeConfig,
-  );
+  assertApprovedRoleTarget(connection.roleArn!, preview.verifiedAccountId, runtimeConfig);
   assertRegionsAllowed(preview.regionsChecked, runtimeConfig);
 
   const previewByKey = new Map<string, NormalizedCloudResource>();
@@ -363,11 +356,7 @@ export async function importDiscoveredResources(
       const freshConn = await CloudConnectionModel.findById(connection._id)
         .select("status lastVerifiedAt regions accountId")
         .lean();
-      if (
-        !freshConn ||
-        freshConn.status !== "CONNECTED" ||
-        !freshConn.lastVerifiedAt
-      ) {
+      if (!freshConn || freshConn.status !== "CONNECTED" || !freshConn.lastVerifiedAt) {
         throw new AppError(
           "Cloud connection status changed during import. Verify connection and retry.",
           409,

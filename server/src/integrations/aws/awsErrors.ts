@@ -138,3 +138,102 @@ export function mapStsAssumptionError(err: unknown): AppError {
     "AWS_CONNECTION_FAILED",
   );
 }
+
+export function mapCostExplorerError(err: unknown): AppError {
+  if (err instanceof AppError) {
+    return err;
+  }
+
+  const name = getAwsErrorName(err);
+  const rawMessage =
+    typeof getErrorProp(err, "message") === "string"
+      ? (getErrorProp(err, "message") as string).toLowerCase()
+      : "";
+
+  if (
+    name === "OptInRequired" ||
+    name === "SubscriptionRequiredException" ||
+    rawMessage.includes("cost explorer is not enabled") ||
+    rawMessage.includes("not subscribed")
+  ) {
+    return new AppError(
+      "AWS Cost Explorer is not activated on this AWS account. Enable Cost Explorer in AWS Billing & Cost Management first.",
+      412,
+      "AWS_COST_EXPLORER_NOT_ENABLED",
+    );
+  }
+
+  if (name === "DataUnavailableException" || name === "BillExpirationException") {
+    return new AppError(
+      "AWS billing data is not yet available for the requested period. New accounts can take up to 24 hours after Cost Explorer activation.",
+      404,
+      "AWS_BILLING_UNAVAILABLE",
+    );
+  }
+
+  if (isAwsThrottlingError(err)) {
+    return new AppError(
+      "AWS Cost Explorer rate-limited this request. Wait and retry later.",
+      429,
+      "AWS_THROTTLED",
+    );
+  }
+
+  if (isAwsAccessDeniedError(err)) {
+    return new AppError(
+      "AWS denied ce:GetCostAndUsage access. Verify that both the target IAM role policy and STS session policy permit ce:GetCostAndUsage.",
+      403,
+      "AWS_ACCESS_DENIED",
+    );
+  }
+
+  if (isAwsTimeoutOrNetworkError(err)) {
+    return new AppError(
+      "AWS Cost Explorer request timed out or could not reach the endpoint.",
+      502,
+      "AWS_CONNECTION_FAILED",
+    );
+  }
+
+  return new AppError(
+    "Unable to retrieve AWS Cost Explorer expenditure data cleanly.",
+    502,
+    "AWS_CONNECTION_FAILED",
+  );
+}
+
+export function mapCloudWatchError(err: unknown): AppError {
+  if (err instanceof AppError) {
+    return err;
+  }
+
+  if (isAwsThrottlingError(err)) {
+    return new AppError(
+      "AWS CloudWatch rate-limited GetMetricData requests. Wait and retry shortly.",
+      429,
+      "AWS_THROTTLED",
+    );
+  }
+
+  if (isAwsAccessDeniedError(err)) {
+    return new AppError(
+      "AWS denied cloudwatch:GetMetricData access. Verify the IAM role policy permits cloudwatch:GetMetricData.",
+      403,
+      "AWS_ACCESS_DENIED",
+    );
+  }
+
+  if (isAwsTimeoutOrNetworkError(err)) {
+    return new AppError(
+      "AWS CloudWatch request timed out or could not be reached cleanly.",
+      502,
+      "AWS_CONNECTION_FAILED",
+    );
+  }
+
+  return new AppError(
+    "Unable to retrieve AWS CloudWatch monitoring metrics cleanly.",
+    502,
+    "AWS_CONNECTION_FAILED",
+  );
+}

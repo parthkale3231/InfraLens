@@ -124,15 +124,42 @@ const envSchema = z.object({
   AWS_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(8000),
 
   DISCOVERY_PREVIEW_TTL_MINUTES: z.coerce.number().int().min(1).max(60).default(15),
+
+  AWS_COST_EXPLORER_ENABLED: parseBooleanFlag(false),
+
+  AWS_CLOUDWATCH_ENABLED: parseBooleanFlag(false),
+
+  AWS_COST_EXPLORER_REGION: awsRegionSchema.default("us-east-1"),
+
+  AWS_COST_CACHE_TTL_MINUTES: z.coerce.number().int().min(5).max(10080).default(360),
+
+  AWS_METRICS_CACHE_TTL_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
+
+  AWS_COST_MAX_REQUESTS_PER_DAY: z.coerce.number().int().min(1).max(500).default(10),
+
+  AWS_METRICS_MAX_REQUESTS_PER_DAY: z.coerce.number().int().min(1).max(2000).default(50),
+
+  AWS_MONITORING_CPU_WARNING_PERCENT: z.coerce.number().min(1).max(99).default(70),
+
+  AWS_MONITORING_CPU_CRITICAL_PERCENT: z.coerce.number().min(2).max(100).default(90),
 });
 
 const envValidatedSchema = envSchema.superRefine((data, ctx) => {
+  if (
+    data.AWS_MONITORING_CPU_WARNING_PERCENT >= data.AWS_MONITORING_CPU_CRITICAL_PERCENT
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["AWS_MONITORING_CPU_WARNING_PERCENT"],
+      message:
+        "AWS_MONITORING_CPU_WARNING_PERCENT must be less than AWS_MONITORING_CPU_CRITICAL_PERCENT",
+    });
+  }
   if (data.NODE_ENV === "production" && data.AWS_INTEGRATION_MODE !== "assume_role") {
     ctx.addIssue({
       code: "custom",
       path: ["AWS_INTEGRATION_MODE"],
-      message:
-        'AWS_INTEGRATION_MODE must be "assume_role" in production environments',
+      message: 'AWS_INTEGRATION_MODE must be "assume_role" in production environments',
     });
   }
 

@@ -65,6 +65,16 @@ export const CloudIntegrationsPage = lazy(async () => {
   return { default: mod.CloudIntegrationsPage };
 });
 
+export const CostAnalyticsPage = lazy(async () => {
+  const mod = await import("@/features/costs/CostAnalyticsPage.tsx");
+  return { default: mod.CostAnalyticsPage };
+});
+
+export const MonitoringPage = lazy(async () => {
+  const mod = await import("@/features/monitoring/MonitoringPage.tsx");
+  return { default: mod.MonitoringPage };
+});
+
 export const NotFoundPage = lazy(async () => {
   const mod = await import("@/features/errors/NotFoundPage.tsx");
   return { default: mod.NotFoundPage };

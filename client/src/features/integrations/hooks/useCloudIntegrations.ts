@@ -6,13 +6,20 @@ import {
   disconnectCloudConnection,
   discoverCloudResources,
   getCloudConnection,
+  getConnectionCosts,
+  getConnectionMonitoring,
+  getResourceMetrics,
   importCloudResources,
   listCloudConnections,
+  refreshConnectionCosts,
+  refreshConnectionMonitoring,
+  refreshResourceMetrics,
   syncCloudConnection,
   updateCloudConnection,
   verifyCloudConnection,
 } from "../api/cloudApi.ts";
 import type {
+  CloudMonitoringQueryParams,
   CreateCloudConnectionPayload,
   DiscoverCloudResourcesPayload,
   ImportCloudResourcesPayload,
@@ -162,6 +169,96 @@ export function useDisconnectCloudConnectionMutation() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.cloud.scoped(userId) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.resources.scoped(userId) }),
+      ]);
+    },
+  });
+}
+
+export function useConnectionCostsQuery(
+  connectionId: string | undefined,
+  enabled = true,
+) {
+  const userId = useOwnerQueryKeyScope();
+  return useQuery({
+    queryKey: queryKeys.cloud.costs(userId, connectionId ?? ""),
+    queryFn: ({ signal }) => getConnectionCosts(connectionId ?? "", signal),
+    enabled: Boolean(userId) && Boolean(connectionId) && enabled,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function useRefreshConnectionCostsMutation() {
+  const queryClient = useQueryClient();
+  const userId = useOwnerQueryKeyScope();
+
+  return useMutation({
+    mutationFn: (connectionId: string) => refreshConnectionCosts(connectionId),
+    onSuccess: async (data, connectionId) => {
+      queryClient.setQueryData(queryKeys.cloud.costs(userId, connectionId), data);
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.resources.stats(userId),
+      });
+    },
+  });
+}
+
+export function useConnectionMonitoringQuery(
+  connectionId: string | undefined,
+  params: CloudMonitoringQueryParams = {},
+  enabled = true,
+) {
+  const userId = useOwnerQueryKeyScope();
+  return useQuery({
+    queryKey: queryKeys.cloud.monitoring(userId, connectionId ?? "", { ...params }),
+    queryFn: ({ signal }) => getConnectionMonitoring(connectionId ?? "", params, signal),
+    enabled: Boolean(userId) && Boolean(connectionId) && enabled,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function useRefreshConnectionMonitoringMutation() {
+  const queryClient = useQueryClient();
+  const userId = useOwnerQueryKeyScope();
+
+  return useMutation({
+    mutationFn: ({
+      connectionId,
+      regions,
+    }: {
+      connectionId: string;
+      regions?: string[];
+    }) => refreshConnectionMonitoring(connectionId, regions),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.cloud.scoped(userId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.resources.scoped(userId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.rootCause.scoped(userId) }),
+      ]);
+    },
+  });
+}
+
+export function useResourceMetricsQuery(resourceId: string | undefined, enabled = true) {
+  const userId = useOwnerQueryKeyScope();
+  return useQuery({
+    queryKey: queryKeys.resources.metrics(userId, resourceId ?? ""),
+    queryFn: ({ signal }) => getResourceMetrics(resourceId ?? "", signal),
+    enabled: Boolean(userId) && Boolean(resourceId) && enabled,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function useRefreshResourceMetricsMutation() {
+  const queryClient = useQueryClient();
+  const userId = useOwnerQueryKeyScope();
+
+  return useMutation({
+    mutationFn: (resourceId: string) => refreshResourceMetrics(resourceId),
+    onSuccess: async (data, resourceId) => {
+      queryClient.setQueryData(queryKeys.resources.metrics(userId, resourceId), data);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.cloud.scoped(userId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.rootCause.scoped(userId) }),
       ]);
     },
   });

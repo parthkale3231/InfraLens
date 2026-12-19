@@ -1,17 +1,21 @@
 import {
+  Activity,
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Edit3,
   Flame,
+  Info,
   Network,
   Radar,
+  RefreshCw,
   Server,
   Trash2,
   Zap,
 } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { toast } from "sonner";
 import { CopyButton } from "@/components/common/CopyButton.tsx";
 import { CurrencyDisplay } from "@/components/common/CurrencyDisplay.tsx";
 import { DetailPanel } from "@/components/common/DetailPanel.tsx";
@@ -28,16 +32,29 @@ import { Badge } from "@/components/ui/Badge.tsx";
 import { Button } from "@/components/ui/Button.tsx";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card.tsx";
 import { StatusBadge } from "@/components/ui/StatusBadge.tsx";
+import { BillableRefreshConfirmDialog } from "@/features/integrations/components/BillableRefreshConfirmDialog.tsx";
+import {
+  useRefreshResourceMetricsMutation,
+  useResourceMetricsQuery,
+} from "@/features/integrations/hooks/useCloudIntegrations.ts";
 import { StartSimulationDialog } from "@/features/simulations/components/StartSimulationDialog.tsx";
 import { useSimulationOverlayMap } from "@/features/simulations/hooks/useSimulations.ts";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle.ts";
 import { getFriendlyErrorMessage } from "@/lib/api/errorMessages.ts";
+import { formatDateTime } from "@/lib/utils/dateTime.ts";
 import {
+  formatMetricValue,
   formatResourceSourceLabel,
   formatResourceTypeLabel,
 } from "@/lib/utils/formatters.ts";
 import { DeleteResourceDialog } from "./components/DeleteResourceDialog.tsx";
 import { ResourceFormDrawer } from "./components/ResourceFormDrawer.tsx";
+import { S3_UNVERIFIED_TOOLTIP } from "./components/resourceHealthHelpers.ts";
+import {
+  MonitoringCoverageBadge,
+  ObservedHealthBadge,
+  ProviderStateBadge,
+} from "./components/ResourceHealthIndicators.tsx";
 import {
   useFailureImpactQuery,
   useResourceDependenciesQuery,
@@ -56,8 +73,18 @@ export function ResourceDetailPage() {
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [simOpen, setSimOpen] = useState(false);
+  const [metricsConfirmOpen, setMetricsConfirmOpen] = useState(false);
+  const [metricsRefreshError, setMetricsRefreshError] = useState<string | null>(null);
 
   const resource = detailQuery.data;
+  const isCloudMetricsCandidate = Boolean(
+    resource &&
+    resource.source === "CLOUD_IMPORT" &&
+    resource.provider === "AWS" &&
+    (resource.type === "EC2" || resource.type === "RDS" || resource.type === "S3"),
+  );
+  const metricsQuery = useResourceMetricsQuery(resource?.id, isCloudMetricsCandidate);
+  const refreshMetricsMutation = useRefreshResourceMetricsMutation();
   useDocumentTitle(resource ? resource.name : "Resource Detail");
 
   if (detailQuery.isLoading) {
@@ -156,6 +183,12 @@ export function ResourceDetailPage() {
       <div className="flex flex-wrap items-center gap-2">
         <StatusBadge status={resource.status} />
         <ProviderBadge provider={resource.provider} />
+        {resource.providerState ? (
+          <ProviderStateBadge
+            providerState={resource.providerState}
+            resourceType={resource.type}
+          />
+        ) : null}
         <EnvironmentBadge environment={resource.environment} />
         <Badge variant="neutral">
           <ResourceTypeIcon type={resource.type} showLabel />
@@ -163,6 +196,42 @@ export function ResourceDetailPage() {
         <Badge variant={resource.source === "CLOUD_IMPORT" ? "primary" : "neutral"}>
           {formatResourceSourceLabel(resource.source ?? "MANUAL")}
         </Badge>
+        {isCloudMetricsCandidate ? (
+          <>
+            <ObservedHealthBadge
+              resourceType={resource.type}
+              monitoring={
+                metricsQuery.data?.snapshot
+                  ? {
+                      hasSnapshot: true,
+                      observedStatus: metricsQuery.data.snapshot.observedStatus,
+                      coverageStatus: metricsQuery.data.snapshot.coverageStatus,
+                      stale: metricsQuery.data.snapshot.stale,
+                      partialData: metricsQuery.data.snapshot.partialData,
+                      evaluations: metricsQuery.data.snapshot.evaluations,
+                      metricsSummary: [],
+                    }
+                  : resource.monitoring
+              }
+            />
+            <MonitoringCoverageBadge
+              resourceType={resource.type}
+              monitoring={
+                metricsQuery.data?.snapshot
+                  ? {
+                      hasSnapshot: true,
+                      observedStatus: metricsQuery.data.snapshot.observedStatus,
+                      coverageStatus: metricsQuery.data.snapshot.coverageStatus,
+                      stale: metricsQuery.data.snapshot.stale,
+                      partialData: metricsQuery.data.snapshot.partialData,
+                      evaluations: metricsQuery.data.snapshot.evaluations,
+                      metricsSummary: [],
+                    }
+                  : resource.monitoring
+              }
+            />
+          </>
+        ) : null}
         {resource.syncStatus ? <StatusBadge status={resource.syncStatus} /> : null}
         {simOverlay && simOverlay.simulationState !== "UNAFFECTED" ? (
           <Badge variant={simOverlay.simulationState === "FAILED" ? "danger" : "warning"}>
@@ -198,9 +267,7 @@ export function ResourceDetailPage() {
         <MetricCard
           label="Monthly Cost"
           value={
-            resource.source === "CLOUD_IMPORT" &&
-            resource.costEstimateSet === false &&
-            resource.monthlyCostUsd === "0.00" ? (
+            resource.costEstimateSet === false ? (
               "Unset estimate"
             ) : (
               <CurrencyDisplay amountUsd={resource.monthlyCostUsd} />
@@ -208,7 +275,11 @@ export function ResourceDetailPage() {
           }
           sublabel={
             resource.source === "CLOUD_IMPORT" ? (
-              <span>Manual estimate (not AWS billing)</span>
+              <span>
+                {resource.costEstimateSet === false
+                  ? "Manual estimate unset (not AWS billing)"
+                  : "Manual estimate (independent from AWS Cost Explorer)"}
+              </span>
             ) : (
               <span>
                 Annualized{" "}
@@ -258,7 +329,7 @@ export function ResourceDetailPage() {
               },
               { label: "Region", value: resource.region, mono: true },
               {
-                label: "Recorded Status",
+                label: "Recorded Health (Manual)",
                 value: <StatusBadge status={resource.status} />,
               },
               {
@@ -283,17 +354,61 @@ export function ResourceDetailPage() {
                       ),
                     },
                     {
-                      label: "Provider State",
-                      value: resource.providerState ?? "—",
-                      mono: true,
+                      label: "AWS Provider State",
+                      value: (
+                        <ProviderStateBadge
+                          providerState={resource.providerState}
+                          resourceType={resource.type}
+                        />
+                      ),
                     },
                     {
-                      label: "Last Synchronized",
-                      value: resource.lastSyncedAt ? (
-                        <RelativeTime value={resource.lastSyncedAt} mode="datetime" />
-                      ) : (
-                        "Never"
+                      label: "CloudWatch Observed Health",
+                      value: (
+                        <ObservedHealthBadge
+                          resourceType={resource.type}
+                          monitoring={resource.monitoring}
+                        />
                       ),
+                    },
+                    {
+                      label: "Monitoring Coverage",
+                      value: (
+                        <MonitoringCoverageBadge
+                          resourceType={resource.type}
+                          monitoring={resource.monitoring}
+                        />
+                      ),
+                    },
+                    {
+                      label: "Observation Timestamp",
+                      value: resource.monitoring?.observedAt ? (
+                        <RelativeTime
+                          value={resource.monitoring.observedAt}
+                          mode="datetime"
+                        />
+                      ) : (
+                        "No observation yet"
+                      ),
+                    },
+                    {
+                      label: "Last Successful Sync",
+                      value:
+                        resource.syncStatus === "STALE" ? (
+                          <span className="text-warning">
+                            Missing on latest sync{" "}
+                            {resource.lastSyncedAt ? (
+                              <RelativeTime
+                                value={resource.lastSyncedAt}
+                                mode="datetime"
+                              />
+                            ) : null}
+                          </span>
+                        ) : resource.lastSyncedAt ? (
+                          <RelativeTime value={resource.lastSyncedAt} mode="datetime" />
+                        ) : (
+                          "Never"
+                        ),
                     },
                   ]
                 : []),
@@ -479,6 +594,184 @@ export function ResourceDetailPage() {
         </CardContent>
       </Card>
 
+      {isCloudMetricsCandidate ? (
+        <Card>
+          <CardHeader>
+            <SectionHeader
+              title="AWS CloudWatch Monitoring (Cached)"
+              description="Observed AWS CloudWatch telemetry remains independent from manually recorded resource health."
+              action={
+                <div className="flex items-center gap-2">
+                  <Button asChild variant="ghost" size="sm">
+                    <Link to="/monitoring">Open Monitoring</Link>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={
+                      !metricsQuery.data?.enabled ||
+                      (metricsQuery.data?.budget?.requestsRemaining ?? 1) <= 0 ||
+                      refreshMetricsMutation.isPending
+                    }
+                    onClick={() => {
+                      setMetricsRefreshError(null);
+                      setMetricsConfirmOpen(true);
+                    }}
+                  >
+                    <RefreshCw
+                      aria-hidden="true"
+                      className={`h-3.5 w-3.5 ${refreshMetricsMutation.isPending ? "animate-spin" : ""}`}
+                    />
+                    Refresh Metrics
+                  </Button>
+                </div>
+              }
+            />
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {metricsQuery.isLoading ? (
+              <LoadingState label="Loading cached CloudWatch snapshot..." rows={2} />
+            ) : metricsQuery.isError ? (
+              <ErrorState
+                description={getFriendlyErrorMessage(metricsQuery.error)}
+                onRetry={() => void metricsQuery.refetch()}
+              />
+            ) : metricsQuery.data?.snapshot ? (
+              <>
+                <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                    <Activity aria-hidden="true" className="h-3.5 w-3.5 text-primary" />
+                    Observed CloudWatch Health:
+                  </span>
+                  <ObservedHealthBadge
+                    resourceType={resource.type}
+                    monitoring={{
+                      hasSnapshot: true,
+                      observedStatus: metricsQuery.data.snapshot.observedStatus,
+                      coverageStatus: metricsQuery.data.snapshot.coverageStatus,
+                      stale: metricsQuery.data.snapshot.stale,
+                      partialData: metricsQuery.data.snapshot.partialData,
+                      evaluations: metricsQuery.data.snapshot.evaluations,
+                      metricsSummary: [],
+                    }}
+                  />
+                  <MonitoringCoverageBadge
+                    resourceType={resource.type}
+                    monitoring={{
+                      hasSnapshot: true,
+                      observedStatus: metricsQuery.data.snapshot.observedStatus,
+                      coverageStatus: metricsQuery.data.snapshot.coverageStatus,
+                      stale: metricsQuery.data.snapshot.stale,
+                      partialData: metricsQuery.data.snapshot.partialData,
+                      evaluations: metricsQuery.data.snapshot.evaluations,
+                      metricsSummary: [],
+                    }}
+                  />
+                  {metricsQuery.data.snapshot.observedAt ? (
+                    <span className="text-foreground-secondary">
+                      Observed{" "}
+                      <RelativeTime value={metricsQuery.data.snapshot.observedAt} />
+                    </span>
+                  ) : null}
+                  <span className="text-foreground-secondary">
+                    · Fetched{" "}
+                    <RelativeTime value={metricsQuery.data.snapshot.fetchedAt} />
+                  </span>
+                </div>
+
+                {metricsQuery.data.snapshot.s3StorageClassCoverageNote ? (
+                  <div className="flex items-start gap-2 rounded-lg border border-border-subtle bg-elevated/45 px-3 py-2 text-[11px] text-foreground-secondary">
+                    <Info
+                      aria-hidden="true"
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary"
+                    />
+                    <span>{metricsQuery.data.snapshot.s3StorageClassCoverageNote}</span>
+                  </div>
+                ) : null}
+
+                {metricsQuery.data.snapshot.evaluations.length > 0 ? (
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                      CloudWatch Threshold Evaluations
+                    </p>
+                    <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                      {metricsQuery.data.snapshot.evaluations.map((ev) => (
+                        <div
+                          key={`${resource.id}-${ev.metric}`}
+                          className="rounded-lg border border-border-subtle bg-surface px-3 py-2 text-[12px]"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-foreground">
+                              {ev.metric}
+                            </span>
+                            <Badge
+                              variant={
+                                ev.severity === "CRITICAL"
+                                  ? "danger"
+                                  : ev.severity === "WARNING"
+                                    ? "warning"
+                                    : ev.severity === "HEALTHY"
+                                      ? "success"
+                                      : "neutral"
+                              }
+                            >
+                              {ev.severity}
+                            </Badge>
+                          </div>
+                          <p className="mt-1 text-foreground-secondary">{ev.summary}</p>
+                          <p className="mt-0.5 text-[10px] text-muted">
+                            Threshold {ev.thresholdOperator} {ev.threshold}
+                            {ev.unit === "%" ? "%" : ` ${ev.unit}`} ·{" "}
+                            {ev.windowDescription}
+                            {ev.observedAt
+                              ? ` · Observed ${formatDateTime(ev.observedAt)}`
+                              : ""}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {metricsQuery.data.snapshot.metrics.map((m) => (
+                    <div
+                      key={m.id}
+                      className="rounded-lg border border-border-subtle bg-elevated/40 px-3 py-2 text-[12px]"
+                    >
+                      <p className="font-medium text-foreground">{m.label}</p>
+                      <p className="mt-0.5 font-mono text-[14px] font-semibold text-foreground">
+                        {m.hasData
+                          ? formatMetricValue(m.latestValue, m.unit)
+                          : "No data reported"}
+                      </p>
+                      <p className="text-[10px] text-muted">
+                        {m.stat} · {m.namespace}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <div className="space-y-2">
+                {resource.type === "S3" ? (
+                  <p className="text-[12px] text-foreground-secondary">
+                    {S3_UNVERIFIED_TOOLTIP}
+                  </p>
+                ) : null}
+                <p className="text-[13px] text-foreground-secondary">
+                  No cached CloudWatch snapshot yet.
+                  {metricsQuery.data?.enabled
+                    ? " Click Refresh Metrics to fetch metrics manually from AWS."
+                    : " CloudWatch monitoring is currently disabled by server configuration."}
+                </p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
+
       <ResourceFormDrawer
         open={editOpen}
         onOpenChange={setEditOpen}
@@ -498,6 +791,32 @@ export function ResourceDetailPage() {
         defaultResourceId={resource.id}
         defaultResourceName={resource.name}
       />
+
+      {isCloudMetricsCandidate ? (
+        <BillableRefreshConfirmDialog
+          open={metricsConfirmOpen}
+          onOpenChange={setMetricsConfirmOpen}
+          kind="CLOUDWATCH"
+          connectionName={resource.name}
+          budget={metricsQuery.data?.budget}
+          loading={refreshMetricsMutation.isPending}
+          errorMessage={metricsRefreshError}
+          onConfirm={async () => {
+            setMetricsRefreshError(null);
+            try {
+              await refreshMetricsMutation.mutateAsync(resource.id);
+              setMetricsConfirmOpen(false);
+              toast.success("CloudWatch metrics refreshed for this resource.", {
+                id: "resource-metrics-refreshed",
+              });
+            } catch (err) {
+              const msg = getFriendlyErrorMessage(err);
+              setMetricsRefreshError(msg);
+              toast.error(msg);
+            }
+          }}
+        />
+      ) : null}
     </div>
   );
 }

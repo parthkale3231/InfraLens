@@ -1,12 +1,15 @@
 import {
   Activity,
   AlertOctagon,
+  AlertTriangle,
   ArrowRight,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
   DollarSign,
   Flame,
+  HelpCircle,
   Radar,
   RefreshCw,
   Server,
@@ -45,7 +48,11 @@ import {
   formatExactTimestampTooltip,
   formatRelativeTime,
 } from "@/lib/utils/dateTime.ts";
-import { formatDurationMs, formatEnvironmentLabel } from "@/lib/utils/formatters.ts";
+import {
+  formatCurrencyWithCode,
+  formatDurationMs,
+  formatEnvironmentLabel,
+} from "@/lib/utils/formatters.ts";
 const OverviewCharts = lazy(async () => {
   const mod = await import("./components/OverviewCharts.tsx");
   return { default: mod.OverviewCharts };
@@ -106,8 +113,21 @@ export function OverviewPage() {
   const incidentStats = manualIncidentStatsQuery.data;
   const activeSim = activeSimQuery.data?.simulation ?? null;
 
-  const degradedCount =
-    (resourceStats?.criticalResources ?? 0) + (resourceStats?.warningResources ?? 0);
+  const observedHealthResources = resourceStats
+    ? (resourceStats.observedHealthResources ??
+      resourceStats.healthyResources +
+        resourceStats.warningResources +
+        resourceStats.criticalResources)
+    : 0;
+  const monitoringCoverage = resourceStats?.monitoringCoverage;
+  const costEstimatedResources = resourceStats
+    ? (resourceStats.costEstimatedResources ?? resourceStats.totalResources)
+    : 0;
+  const allEstimatesUnset =
+    Boolean(resourceStats) &&
+    (resourceStats?.totalResources ?? 0) > 0 &&
+    costEstimatedResources === 0;
+  const cachedAwsCost = resourceStats?.cachedAwsCostSummary;
 
   return (
     <div className="space-y-6">
@@ -308,90 +328,203 @@ export function OverviewPage() {
             onRetry={() => void resourceStatsQuery.refetch()}
           />
         ) : (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-            <MetricCard
-              label="Total Resources"
-              value={resourceStats?.totalResources ?? "—"}
-              sublabel={
-                resourceStats
-                  ? `${resourceStats.healthPercentage.toFixed(0)}% recorded healthy`
-                  : "Loading..."
-              }
-              icon={Server}
-              tone="default"
-              to="/resources"
-            />
-            <MetricCard
-              label="Degraded Resources"
-              value={resourceStats ? degradedCount : "—"}
-              sublabel={
-                resourceStats
-                  ? `${resourceStats.criticalResources} critical · ${resourceStats.warningResources} warning`
-                  : "Loading..."
-              }
-              icon={AlertOctagon}
-              tone={
-                (resourceStats?.criticalResources ?? 0) > 0
-                  ? "danger"
-                  : degradedCount > 0
+          <>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+              <MetricCard
+                label="Total Resources"
+                value={resourceStats?.totalResources ?? "—"}
+                sublabel={
+                  !resourceStats
+                    ? "Loading..."
+                    : observedHealthResources === 0
+                      ? "No health observations available"
+                      : `${resourceStats.healthPercentage.toFixed(0)}% recorded healthy (${observedHealthResources}/${resourceStats.totalResources} observed)`
+                }
+                icon={Server}
+                tone="default"
+                to="/resources"
+              />
+              <MetricCard
+                label="Healthy Resources"
+                value={resourceStats?.healthyResources ?? "—"}
+                sublabel={
+                  !resourceStats
+                    ? "Loading..."
+                    : observedHealthResources === 0
+                      ? "No health observations available"
+                      : "Recorded healthy"
+                }
+                icon={CheckCircle2}
+                tone={(resourceStats?.healthyResources ?? 0) > 0 ? "success" : "default"}
+                to="/resources?status=HEALTHY"
+              />
+              <MetricCard
+                label="Warning Resources"
+                value={resourceStats?.warningResources ?? "—"}
+                sublabel={!resourceStats ? "Loading..." : "Recorded warning"}
+                icon={AlertTriangle}
+                tone={(resourceStats?.warningResources ?? 0) > 0 ? "warning" : "default"}
+                to="/resources?status=WARNING"
+              />
+              <MetricCard
+                label="Critical Resources"
+                value={resourceStats?.criticalResources ?? "—"}
+                sublabel={!resourceStats ? "Loading..." : "Recorded critical"}
+                icon={AlertOctagon}
+                tone={(resourceStats?.criticalResources ?? 0) > 0 ? "danger" : "default"}
+                to="/resources?status=CRITICAL"
+              />
+              <MetricCard
+                label="Unknown Health"
+                value={resourceStats?.unknownResources ?? "—"}
+                sublabel={
+                  !resourceStats
+                    ? "Loading..."
+                    : resourceStats.unknownResources > 0
+                      ? `Unknown or unverified (${observedHealthResources} of ${resourceStats.totalResources} observed)`
+                      : "All resources verified"
+                }
+                icon={HelpCircle}
+                tone={(resourceStats?.unknownResources ?? 0) > 0 ? "warning" : "default"}
+                to="/resources?status=UNKNOWN"
+              />
+              <MetricCard
+                label="Monitoring Coverage"
+                value={
+                  !resourceStats
+                    ? "—"
+                    : monitoringCoverage && monitoringCoverage.supportedResources > 0
+                      ? `${monitoringCoverage.monitoredResources}/${monitoringCoverage.supportedResources}`
+                      : "0/0"
+                }
+                sublabel={
+                  !resourceStats
+                    ? "Loading..."
+                    : !monitoringCoverage || monitoringCoverage.supportedResources === 0
+                      ? "No cloud monitoring targets"
+                      : monitoringCoverage.monitoredResources === 0
+                        ? "0% covered · No snapshots yet"
+                        : `${monitoringCoverage.coveragePercentage.toFixed(0)}% covered · ${monitoringCoverage.healthVerifiedResources} health · ${monitoringCoverage.capacityOnlyResources} capacity${monitoringCoverage.staleSnapshotResources > 0 ? ` · ${monitoringCoverage.staleSnapshotResources} stale` : ""}`
+                }
+                icon={Radar}
+                tone={
+                  monitoringCoverage && monitoringCoverage.staleSnapshotResources > 0
                     ? "warning"
-                    : "success"
-              }
-              to="/resources?status=CRITICAL"
-            />
-            <MetricCard
-              label="Active Incidents"
-              value={incidentStats?.activeIncidents ?? "—"}
-              sublabel={
-                incidentStats
-                  ? `${incidentStats.activeCriticalIncidents} active P1 critical (Manual)`
-                  : "Loading..."
-              }
-              icon={Flame}
-              tone={(incidentStats?.activeIncidents ?? 0) > 0 ? "danger" : "default"}
-              to="/incidents?source=MANUAL"
-            />
-            <MetricCard
-              label="Manual MTTR"
-              value={
-                incidentStats
-                  ? formatDurationMs(incidentStats.meanTimeToResolutionMs, "N/A")
-                  : "—"
-              }
-              sublabel={
-                incidentStats
-                  ? `${incidentStats.resolvedIncidents} resolved manual incidents`
-                  : "Loading..."
-              }
-              icon={Activity}
-              tone="intelligence"
-              to="/incidents?source=MANUAL&status=RESOLVED"
-            />
-            <MetricCard
-              label="Estimated Monthly Cost"
-              value={
-                resourceStats ? (
-                  <CurrencyDisplay amountUsd={resourceStats.monthlyCostUsd} />
-                ) : (
-                  "—"
-                )
-              }
-              sublabel={
-                resourceStats ? (
-                  <span>
-                    Recorded allocations ·{" "}
-                    <CurrencyDisplay amountUsd={resourceStats.annualCostUsd} />
-                    /yr
-                  </span>
-                ) : (
-                  "Loading..."
-                )
-              }
-              icon={DollarSign}
-              tone="primary"
-              to="/resources?sortBy=monthlyCostUsd&sortOrder=desc"
-            />
-          </div>
+                    : monitoringCoverage && monitoringCoverage.monitoredResources > 0
+                      ? "primary"
+                      : "default"
+                }
+                to="/monitoring"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <MetricCard
+                label="Active Incidents"
+                value={incidentStats?.activeIncidents ?? "—"}
+                sublabel={
+                  incidentStats
+                    ? `${incidentStats.activeCriticalIncidents} active P1 critical (Manual)`
+                    : "Loading..."
+                }
+                icon={Flame}
+                tone={(incidentStats?.activeIncidents ?? 0) > 0 ? "danger" : "default"}
+                to="/incidents?source=MANUAL"
+              />
+              <MetricCard
+                label="Manual MTTR"
+                value={
+                  incidentStats
+                    ? formatDurationMs(incidentStats.meanTimeToResolutionMs, "N/A")
+                    : "—"
+                }
+                sublabel={
+                  incidentStats
+                    ? `${incidentStats.resolvedIncidents} resolved manual incidents`
+                    : "Loading..."
+                }
+                icon={Activity}
+                tone="intelligence"
+                to="/incidents?source=MANUAL&status=RESOLVED"
+              />
+              <MetricCard
+                label="Estimated Monthly Cost"
+                value={
+                  !resourceStats ? (
+                    "—"
+                  ) : allEstimatesUnset ? (
+                    "No estimates available"
+                  ) : (
+                    <CurrencyDisplay amountUsd={resourceStats.monthlyCostUsd} />
+                  )
+                }
+                sublabel={
+                  !resourceStats ? (
+                    "Loading..."
+                  ) : allEstimatesUnset ? (
+                    `0 of ${resourceStats.totalResources} resources have estimates`
+                  ) : costEstimatedResources < resourceStats.totalResources ? (
+                    <span>
+                      Estimated for {costEstimatedResources} of{" "}
+                      {resourceStats.totalResources} resources
+                    </span>
+                  ) : (
+                    <span>
+                      Recorded allocations ·{" "}
+                      <CurrencyDisplay amountUsd={resourceStats.annualCostUsd} />
+                      /yr
+                    </span>
+                  )
+                }
+                icon={DollarSign}
+                tone="primary"
+                to="/resources?sortBy=monthlyCostUsd&sortOrder=desc"
+              />
+            </div>
+
+            {cachedAwsCost?.available ? (
+              <Card className="border-primary/25 bg-primary-soft/15">
+                <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="space-y-0.5 text-[13px]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-foreground">
+                        AWS Account Expenditure (Cached):{" "}
+                        {cachedAwsCost.multiCurrencyDetected
+                          ? "Mixed currencies"
+                          : formatCurrencyWithCode(
+                              cachedAwsCost.currentMonthToDateAmount,
+                              cachedAwsCost.currency,
+                            )}
+                      </span>
+                      <Badge variant={cachedAwsCost.stale ? "warning" : "primary"}>
+                        {cachedAwsCost.stale ? "Stale Cache" : "Cached Cost Explorer"}
+                      </Badge>
+                      {cachedAwsCost.estimated ? (
+                        <Badge variant="warning">Estimated AWS Billing</Badge>
+                      ) : null}
+                    </div>
+                    <p className="text-[12px] text-foreground-secondary">
+                      {cachedAwsCost.connectionName ?? "AWS Account"}{" "}
+                      {cachedAwsCost.maskedAccountId
+                        ? `(${cachedAwsCost.maskedAccountId}) `
+                        : ""}
+                      month-to-date UnblendedCost
+                      {cachedAwsCost.fetchedAt ? (
+                        <>
+                          {" "}
+                          · Refreshed <RelativeTime value={cachedAwsCost.fetchedAt} />
+                        </>
+                      ) : null}
+                      . Kept separate from manual inventory cost allocations.
+                    </p>
+                  </div>
+                  <Button asChild variant="outline" size="sm" className="shrink-0">
+                    <Link to="/costs">Open Cost Analytics</Link>
+                  </Button>
+                </CardContent>
+              </Card>
+            ) : null}
+          </>
         )}
       </section>
 

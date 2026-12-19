@@ -1,3 +1,5 @@
+import { GetMetricDataCommand } from "@aws-sdk/client-cloudwatch";
+import { GetCostAndUsageCommand } from "@aws-sdk/client-cost-explorer";
 import { DescribeInstancesCommand } from "@aws-sdk/client-ec2";
 import { DescribeDBInstancesCommand } from "@aws-sdk/client-rds";
 import { ListBucketsCommand } from "@aws-sdk/client-s3";
@@ -18,9 +20,23 @@ import type {
 import {
   AWS_READ_ONLY_SESSION_POLICY,
   assumeCustomerReadOnlyRole,
+  buildAwsReadOnlySessionPolicy,
   verifyCustomerRoleExternalIdPolicy,
 } from "../../src/integrations/aws/awsCredentials.js";
 import { AwsCloudProviderAdapter } from "../../src/integrations/aws/awsDiscovery.js";
+import { fetchCloudWatchMetricsForResources } from "../../src/integrations/aws/cloudWatchService.js";
+import {
+  aggregateCostExplorerResults,
+  computeCostExplorerWindows,
+  fetchAwsCostExplorerSummary,
+} from "../../src/integrations/aws/costExplorerService.js";
+import { evaluateCloudWatchResourceHealth } from "../../src/integrations/aws/monitoringHealthEvaluator.js";
+import {
+  computeComparableDeltaPercent,
+  computeSharePercent,
+  formatScaledBigIntToDecimalString,
+  parseDecimalToScaledBigInt,
+} from "../../src/utils/decimalAmount.js";
 import { generateCloudExternalId } from "../../src/models/cloudConnection.model.js";
 
 const TEST_ACCOUNT_ID = "123456789012";
@@ -38,6 +54,15 @@ function buildRuntimeConfig(
     allowedRegions: ["ap-south-1", "us-east-1"],
     requestTimeoutMs: 5000,
     previewTtlMinutes: 15,
+    costExplorerEnabled: false,
+    cloudWatchEnabled: false,
+    costExplorerRegion: "us-east-1",
+    costCacheTtlMinutes: 360,
+    metricsCacheTtlMinutes: 15,
+    costMaxRequestsPerDay: 10,
+    metricsMaxRequestsPerDay: 50,
+    cpuWarningThresholdPercent: 70,
+    cpuCriticalThresholdPercent: 90,
     ...overrides,
   };
 }
@@ -598,15 +623,17 @@ describe("AWS Cloud Provider Adapter & Security Controls (mocked SDK)", () => {
     ).rejects.toMatchObject({ statusCode: 403, code: "AWS_EXTERNAL_ID_NOT_ENFORCED" });
 
     // Case 3: Throttling during negative ExternalId probe fails verification explicitly as throttling (NOT auth pass!)
-    const throttledBaseSts = vi.fn().mockImplementation(async (cmd: AssumeRoleCommand) => {
-      if (cmd.input.ExternalId === externalId) {
-        return makeAssumeResponse();
-      }
-      throw Object.assign(new Error("Rate exceeded"), {
-        name: "ThrottlingException",
-        $metadata: { httpStatusCode: 429 },
+    const throttledBaseSts = vi
+      .fn()
+      .mockImplementation(async (cmd: AssumeRoleCommand) => {
+        if (cmd.input.ExternalId === externalId) {
+          return makeAssumeResponse();
+        }
+        throw Object.assign(new Error("Rate exceeded"), {
+          name: "ThrottlingException",
+          $metadata: { httpStatusCode: 429 },
+        });
       });
-    });
     const throttledFactory: AwsClientFactory = {
       createStsClient: (_region, creds) =>
         ({ send: creds ? scopedIdentity : throttledBaseSts }) as never,
@@ -642,9 +669,11 @@ describe("AWS Cloud Provider Adapter & Security Controls (mocked SDK)", () => {
     });
     const stsScoped = vi.fn().mockResolvedValue({ Account: TEST_ACCOUNT_ID });
     const ec2Send = vi.fn().mockResolvedValue({ Reservations: [] });
-    const rdsSend = vi.fn().mockRejectedValue(
-      Object.assign(new Error("TimeoutError"), { name: "TimeoutError" }),
-    );
+    const rdsSend = vi
+      .fn()
+      .mockRejectedValue(
+        Object.assign(new Error("TimeoutError"), { name: "TimeoutError" }),
+      );
     const s3Send = vi.fn().mockResolvedValue({ Buckets: [] });
 
     const factory: AwsClientFactory = {
@@ -699,5 +728,435 @@ describe("AWS Cloud Provider Adapter & Security Controls (mocked SDK)", () => {
     expect(diff.missingResourceIds).not.toContain("res-us-ec2-removed-region");
     // res-ap-rds-timedout failed its check so NEVER marked missing!
     expect(diff.missingResourceIds).not.toContain("res-ap-rds-timedout");
+  });
+
+  it("scopes STS session policies dynamically and handles Cost Explorer UTC windows, decimal precision, credits, currencies, and pagination", async () => {
+    const basePolicy = JSON.parse(
+      buildAwsReadOnlySessionPolicy({
+        costExplorerEnabled: false,
+        cloudWatchEnabled: false,
+      }),
+    ) as { Statement: Array<{ Action: string[] }> };
+    expect(basePolicy.Statement[0]?.Action).toEqual([
+      "ec2:DescribeInstances",
+      "rds:DescribeDBInstances",
+      "s3:ListAllMyBuckets",
+    ]);
+
+    const fullPolicy = JSON.parse(
+      buildAwsReadOnlySessionPolicy({
+        costExplorerEnabled: true,
+        cloudWatchEnabled: true,
+      }),
+    ) as { Statement: Array<{ Action: string[] }> };
+    expect(fullPolicy.Statement[0]?.Action).toEqual([
+      "ec2:DescribeInstances",
+      "rds:DescribeDBInstances",
+      "s3:ListAllMyBuckets",
+      "ce:GetCostAndUsage",
+      "cloudwatch:GetMetricData",
+    ]);
+
+    // UTC boundaries: Jan 1 year transition, leap-year Feb 29, non-leap Feb 28
+    expect(computeCostExplorerWindows(new Date("2026-01-01T08:00:00Z"))).toMatchObject({
+      currentMonthStart: "2026-01-01",
+      currentMonthEndExclusive: "2026-01-02",
+      previousMonthStart: "2025-12-01",
+      previousMonthEndExclusive: "2026-01-01",
+      comparablePeriodEndExclusive: "2025-12-02",
+    });
+    expect(computeCostExplorerWindows(new Date("2024-03-31T10:00:00Z"))).toMatchObject({
+      previousMonthStart: "2024-02-01",
+      comparablePeriodEndExclusive: "2024-03-01", // 29 days in 2024 leap Feb
+    });
+    expect(computeCostExplorerWindows(new Date("2025-03-31T10:00:00Z"))).toMatchObject({
+      previousMonthStart: "2025-02-01",
+      comparablePeriodEndExclusive: "2025-03-01", // 28 days in 2025 non-leap Feb
+    });
+
+    const windows = computeCostExplorerWindows(new Date("2026-03-10T12:00:00Z"));
+
+    // Decimal precision, negative credit, zero prev comparable denominator => null %, and pagination
+    const stsBase = vi.fn().mockResolvedValue({
+      Credentials: {
+        AccessKeyId: "ASIAIOSFODNN7EXAMPLE",
+        SecretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        SessionToken: "mock-token",
+      },
+    });
+    const stsScoped = vi.fn().mockResolvedValue({ Account: TEST_ACCOUNT_ID });
+    let capturedCeRegion = "";
+    const ceSend = vi.fn().mockImplementation(async (cmd: GetCostAndUsageCommand) => {
+      expect(cmd.input.Filter).toEqual({
+        Dimensions: { Key: "LINKED_ACCOUNT", Values: [TEST_ACCOUNT_ID] },
+      });
+      if (!cmd.input.NextPageToken) {
+        return {
+          NextPageToken: "page-2",
+          ResultsByTime: [
+            {
+              TimePeriod: { Start: "2026-03-01", End: "2026-03-02" },
+              Estimated: true,
+              Groups: [
+                {
+                  Keys: ["Amazon Simple Storage Service"],
+                  Metrics: { UnblendedCost: { Amount: "1.2345", Unit: "USD" } },
+                },
+                {
+                  Keys: ["Amazon EC2"],
+                  Metrics: { UnblendedCost: { Amount: "0.0000", Unit: "USD" } },
+                },
+              ],
+            },
+          ],
+        };
+      }
+      return {
+        ResultsByTime: [
+          {
+            TimePeriod: { Start: "2026-03-02", End: "2026-03-03" },
+            Estimated: false,
+            Groups: [
+              {
+                Keys: ["Amazon Simple Storage Service"],
+                Metrics: { UnblendedCost: { Amount: "-0.2345", Unit: "USD" } },
+              },
+            ],
+          },
+          {
+            TimePeriod: { Start: "2026-02-20", End: "2026-02-21" },
+            Estimated: false,
+            Total: { UnblendedCost: { Amount: "5.00", Unit: "USD" } },
+          },
+        ],
+      };
+    });
+
+    const factory: AwsClientFactory = {
+      createStsClient: (_r, c) => ({ send: c ? stsScoped : stsBase }) as never,
+      createEc2Client: vi.fn() as never,
+      createRdsClient: vi.fn() as never,
+      createS3Client: vi.fn() as never,
+      createCostExplorerClient: (region) => {
+        capturedCeRegion = region;
+        return { send: ceSend } as never;
+      },
+    };
+
+    const onReq = vi.fn().mockResolvedValue(undefined);
+    const ceResult = await fetchAwsCostExplorerSummary({
+      target: {
+        connectionId: "65f1a2b3c4d5e6f7a8b9c001",
+        ownerId: "65f1a2b3c4d5e6f7a8b9c999",
+        provider: "AWS",
+        roleArn: ALLOWED_ROLE_ARN,
+        externalId: generateCloudExternalId(),
+        regions: ["ap-south-1"],
+      },
+      config: buildRuntimeConfig({ costExplorerEnabled: true }),
+      clientFactory: factory,
+      now: new Date("2026-03-10T12:00:00Z"),
+      onBeforeApiRequest: onReq,
+    });
+
+    expect(capturedCeRegion).toBe("us-east-1");
+    expect(onReq).toHaveBeenCalledTimes(2); // Both paginated pages billed/counted!
+    expect(ceResult.awsRequestsConsumed).toBe(2);
+    expect(ceResult.currentMonthToDateAmount).toBe("1.00");
+    expect(ceResult.previousMonthTotalAmount).toBe("5.00");
+    expect(ceResult.previousComparableAmount).toBe("0.00");
+    expect(ceResult.comparableDeltaPercent).toBeNull(); // Zero denominator never yields Infinity/0%!
+    expect(ceResult.estimated).toBe(true);
+    expect(ceResult.multiCurrencyDetected).toBe(false);
+
+    // Mixed currencies never summed silently
+    const mixed = aggregateCostExplorerResults({
+      windows,
+      metric: "UnblendedCost",
+      region: "us-east-1",
+      cacheKey: "test-mixed",
+      awsRequestsConsumed: 1,
+      resultsByTime: [
+        {
+          TimePeriod: { Start: "2026-03-01", End: "2026-03-02" },
+          Groups: [
+            {
+              Keys: ["Service A"],
+              Metrics: { UnblendedCost: { Amount: "10.00", Unit: "USD" } },
+            },
+            {
+              Keys: ["Service B"],
+              Metrics: { UnblendedCost: { Amount: "5.00", Unit: "EUR" } },
+            },
+          ],
+        },
+      ],
+    });
+    expect(mixed.multiCurrencyDetected).toBe(true);
+    expect(mixed.currentMonthToDateAmount).toBeNull();
+    expect(mixed.currenciesFound).toEqual(["EUR", "USD"]);
+  });
+
+  it("normalizes rounded negative zero to 0.00, omits percentage spikes below $0.01/negative baselines, preserves credits, and counts billed services accurately", () => {
+    // Tiny negative scientific/sub-threshold residuals never format as "-0.00" or "-0.0000"
+    expect(
+      formatScaledBigIntToDecimalString(parseDecimalToScaledBigInt("-0.00000038")),
+    ).toBe("0.00");
+    expect(formatScaledBigIntToDecimalString(parseDecimalToScaledBigInt("-1.2e-7"))).toBe(
+      "0.00",
+    );
+    expect(formatScaledBigIntToDecimalString(0n)).toBe("0.00");
+
+    // Legitimate negative costs and sub-cent credits preserve negative sign & precision
+    expect(formatScaledBigIntToDecimalString(parseDecimalToScaledBigInt("-12.45"))).toBe(
+      "-12.45",
+    );
+    expect(formatScaledBigIntToDecimalString(parseDecimalToScaledBigInt("-0.0025"))).toBe(
+      "-0.0025",
+    );
+
+    // Zero, negative, or sub-$0.01 baselines return null (no -86.8%, Infinity, or NaN)
+    expect(computeComparableDeltaPercent(-5n, -38n)).toBeNull();
+    expect(computeComparableDeltaPercent(5_000_000n, 0n)).toBeNull();
+    expect(computeComparableDeltaPercent(5_000_000n, -1_000_000_000n)).toBeNull();
+    expect(computeComparableDeltaPercent(50_000_000n, 999_999n)).toBeNull();
+    expect(computeComparableDeltaPercent(150_000_000n, 100_000_000n)).toBe(50);
+
+    // Share % returns null when total < $0.01 or part is a negative credit
+    expect(computeSharePercent(-500_000_000n, 1_000_000_000n)).toBeNull();
+    expect(computeSharePercent(50n, 100n)).toBeNull();
+
+    const windows = computeCostExplorerWindows(new Date("2026-12-19T11:00:00Z"));
+
+    // Real sandbox scenario: AWS returns sub-cent negative residuals across both months + $0.00 services
+    const freeTierResidualSummary = aggregateCostExplorerResults({
+      windows,
+      metric: "UnblendedCost",
+      region: "us-east-1",
+      cacheKey: "sandbox-zero",
+      awsRequestsConsumed: 1,
+      resultsByTime: [
+        {
+          TimePeriod: { Start: "2026-11-05", End: "2026-11-06" },
+          Estimated: false,
+          Groups: [
+            {
+              Keys: ["Amazon Simple Storage Service"],
+              Metrics: { UnblendedCost: { Amount: "-0.00000038", Unit: "USD" } },
+            },
+          ],
+        },
+        {
+          TimePeriod: { Start: "2026-12-15", End: "2026-12-16" },
+          Estimated: true,
+          Groups: [
+            {
+              Keys: ["Amazon Simple Storage Service"],
+              Metrics: { UnblendedCost: { Amount: "-0.00000005", Unit: "USD" } },
+            },
+            {
+              Keys: ["AWS Key Management Service"],
+              Metrics: { UnblendedCost: { Amount: "0.00000000", Unit: "USD" } },
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(freeTierResidualSummary.currentMonthToDateAmount).toBe("0.00");
+    expect(freeTierResidualSummary.previousMonthTotalAmount).toBe("0.00");
+    expect(freeTierResidualSummary.previousComparableAmount).toBe("0.00");
+    expect(freeTierResidualSummary.comparableDeltaAmount).toBe("0.00");
+    expect(freeTierResidualSummary.comparableDeltaPercent).toBeNull();
+    expect(freeTierResidualSummary.billedServicesCount).toBe(0);
+    expect(freeTierResidualSummary.serviceBreakdown).toHaveLength(2);
+    expect(freeTierResidualSummary.emptyData).toBe(false);
+    expect(freeTierResidualSummary.dailyTrend[0]?.amount).toBe("0.00");
+
+    // Legitimate negative credit + positive charge preserves both services & exact net
+    const creditSummary = aggregateCostExplorerResults({
+      windows,
+      metric: "UnblendedCost",
+      region: "us-east-1",
+      cacheKey: "credits-test",
+      awsRequestsConsumed: 1,
+      resultsByTime: [
+        {
+          TimePeriod: { Start: "2026-12-18", End: "2026-12-19" },
+          Estimated: false,
+          Groups: [
+            {
+              Keys: ["Amazon RDS"],
+              Metrics: { UnblendedCost: { Amount: "15.00", Unit: "USD" } },
+            },
+            {
+              Keys: ["AWS Promotional Credit"],
+              Metrics: { UnblendedCost: { Amount: "-5.00", Unit: "USD" } },
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(creditSummary.currentMonthToDateAmount).toBe("10.00");
+    expect(creditSummary.billedServicesCount).toBe(2);
+    const creditRow = creditSummary.serviceBreakdown.find(
+      (s) => s.service === "AWS Promotional Credit",
+    );
+    expect(creditRow).toMatchObject({
+      amount: "-5.00",
+      sharePercent: null,
+    });
+  });
+
+  it("handles CloudWatch EC2/RDS/S3 metric retrieval, unit conversions, missing vs zero distinction, and sustained health thresholds", async () => {
+    const stsBase = vi.fn().mockResolvedValue({
+      Credentials: {
+        AccessKeyId: "ASIAIOSFODNN7EXAMPLE",
+        SecretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        SessionToken: "mock-token",
+      },
+    });
+    const stsScoped = vi.fn().mockResolvedValue({ Account: TEST_ACCOUNT_ID });
+    const regionsCalled: string[] = [];
+
+    const cwSend = vi.fn().mockImplementation(async (cmd: GetMetricDataCommand) => {
+      const results = (cmd.input.MetricDataQueries ?? []).map((q) => {
+        const mName = q.MetricStat?.Metric?.MetricName;
+        if (mName === "CPUUtilization") {
+          return {
+            Id: q.Id,
+            Timestamps: [
+              new Date("2026-03-10T11:50:00Z"),
+              new Date("2026-03-10T11:55:00Z"),
+            ],
+            Values: [92.5, 94.0],
+          };
+        }
+        if (mName === "ReadLatency") {
+          return {
+            Id: q.Id,
+            Timestamps: [new Date("2026-03-10T11:55:00Z")],
+            Values: [0.0045], // 4.5 ms in seconds!
+          };
+        }
+        if (mName === "BucketSizeBytes") {
+          return {
+            Id: q.Id,
+            Timestamps: [new Date("2026-03-09T00:00:00Z")],
+            Values: [0], // Valid measured 0 byte bucket!
+          };
+        }
+        return { Id: q.Id, Timestamps: [], Values: [] }; // Missing data
+      });
+      return { MetricDataResults: results };
+    });
+
+    const factory: AwsClientFactory = {
+      createStsClient: (_r, c) => ({ send: c ? stsScoped : stsBase }) as never,
+      createEc2Client: vi.fn() as never,
+      createRdsClient: vi.fn() as never,
+      createS3Client: vi.fn() as never,
+      createCloudWatchClient: (region) => {
+        regionsCalled.push(region);
+        return { send: cwSend } as never;
+      },
+    };
+
+    const budgetCalls: number[] = [];
+    const batch = await fetchCloudWatchMetricsForResources({
+      target: {
+        connectionId: "65f1a2b3c4d5e6f7a8b9c001",
+        ownerId: "65f1a2b3c4d5e6f7a8b9c999",
+        provider: "AWS",
+        roleArn: ALLOWED_ROLE_ARN,
+        externalId: generateCloudExternalId(),
+        regions: ["ap-south-1", "us-east-1"],
+      },
+      resources: [
+        {
+          resourceId: "res-rds-1",
+          resourceName: "orders-db",
+          type: "RDS",
+          region: "us-east-1",
+          externalResourceId: "orders-db",
+        },
+        {
+          resourceId: "res-s3-1",
+          resourceName: "logs-bucket",
+          type: "S3",
+          region: "ap-south-1",
+          externalResourceId: "logs-bucket",
+        },
+      ],
+      config: buildRuntimeConfig({ cloudWatchEnabled: true }),
+      clientFactory: factory,
+      now: new Date("2026-03-10T12:00:00Z"),
+      onBeforeApiRequest: async (queryCount) => {
+        budgetCalls.push(queryCount);
+      },
+    });
+
+    expect(regionsCalled).toEqual(["us-east-1", "ap-south-1"]);
+    expect(budgetCalls).toEqual([6, 2]); // Exact GetMetricData query counts recorded!
+    expect(batch.metricQueriesConsumed).toBe(8);
+
+    const rdsRes = batch.resources.find((r) => r.resourceId === "res-rds-1")!;
+    const readLat = rdsRes.metrics.find((m) => m.metricName === "ReadLatency")!;
+    expect(readLat.unit).toBe("ms");
+    expect(readLat.latestValue).toBe(4.5);
+    const writeLat = rdsRes.metrics.find((m) => m.metricName === "WriteLatency")!;
+    expect(writeLat.hasData).toBe(false);
+    expect(writeLat.latestValue).toBeNull();
+
+    const s3Res = batch.resources.find((r) => r.resourceId === "res-s3-1")!;
+    const s3Size = s3Res.metrics.find((m) => m.metricName === "BucketSizeBytes")!;
+    expect(s3Size.hasData).toBe(true);
+    expect(s3Size.latestValue).toBe(0); // Valid zero distinguished cleanly from missing data!
+
+    const rdsHealth = evaluateCloudWatchResourceHealth({
+      resourceType: "RDS",
+      metrics: rdsRes.metrics,
+      thresholds: { cpuWarningPercent: 70, cpuCriticalPercent: 90 },
+      partialData: false,
+    });
+    expect(rdsHealth.status).toBe("CRITICAL");
+
+    const s3Health = evaluateCloudWatchResourceHealth({
+      resourceType: "S3",
+      metrics: s3Res.metrics,
+      thresholds: { cpuWarningPercent: 70, cpuCriticalPercent: 90 },
+      partialData: false,
+    });
+    expect(s3Health.status).toBe("UNKNOWN");
+    expect(s3Health.coverageStatus).toBe("CAPACITY_METRICS_ONLY");
+
+    // Transient single CPU spike [20%, 95%] or single sample [95%] does not false-alert sustained CPU
+    const transientEval = evaluateCloudWatchResourceHealth({
+      resourceType: "EC2",
+      metrics: [
+        {
+          id: "CPUUtilization",
+          metricName: "CPUUtilization",
+          label: "CPU",
+          namespace: "AWS/EC2",
+          stat: "Average",
+          unit: "%",
+          hasData: true,
+          latestValue: 95,
+          latestTimestamp: "2026-03-10T11:55:00Z",
+          averageValue: 57.5,
+          maxValue: 95,
+          partialData: false,
+          datapoints: [
+            { timestamp: "2026-03-10T11:50:00Z", value: 20 },
+            { timestamp: "2026-03-10T11:55:00Z", value: 95 },
+          ],
+        },
+      ],
+      thresholds: { cpuWarningPercent: 70, cpuCriticalPercent: 90 },
+      partialData: false,
+    });
+    expect(transientEval.status).toBe("HEALTHY");
   });
 });

@@ -1,5 +1,7 @@
 import {
+  Activity,
   Cloud,
+  DollarSign,
   Flame,
   LayoutGrid,
   Network,
@@ -34,6 +36,8 @@ export const APP_ROUTES = {
   incidents: "/incidents",
   rootCause: "/root-cause",
   simulations: "/simulations",
+  monitoring: "/monitoring",
+  costs: "/costs",
   integrations: "/integrations",
   settings: "/settings",
 } as const;
@@ -90,6 +94,22 @@ export const NAV_GROUPS: readonly NavGroupConfig[] = [
         path: APP_ROUTES.simulations,
         icon: Zap,
         description: "Non-destructive resource failure drills and recovery workflows.",
+      },
+      {
+        id: "monitoring",
+        label: "Monitoring",
+        path: APP_ROUTES.monitoring,
+        icon: Activity,
+        description:
+          "CloudWatch observed health, telemetry series, and daily S3 storage metrics.",
+      },
+      {
+        id: "costs",
+        label: "Cost Analytics",
+        path: APP_ROUTES.costs,
+        icon: DollarSign,
+        description:
+          "AWS Cost Explorer expenditure trends, service breakdowns, and budgets.",
       },
     ],
   },

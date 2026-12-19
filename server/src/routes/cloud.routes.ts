@@ -4,8 +4,12 @@ import {
   disconnectConnection,
   discoverResources,
   getConnectionById,
+  getConnectionCosts,
+  getConnectionMonitoring,
   importResources,
   listConnections,
+  refreshConnectionCosts,
+  refreshConnectionMonitoring,
   syncConnection,
   updateConnection,
   verifyConnection,
@@ -69,6 +73,24 @@ cloudRouter.post(
   requireOptionalJsonContentType,
   csrfProtection,
   disconnectConnection,
+);
+
+cloudRouter.get("/connections/:id/costs", getConnectionCosts);
+cloudRouter.post(
+  "/connections/:id/costs/refresh",
+  cloudOperationRateLimiter,
+  requireJsonContentType,
+  csrfProtection,
+  refreshConnectionCosts,
+);
+
+cloudRouter.get("/connections/:id/monitoring", getConnectionMonitoring);
+cloudRouter.post(
+  "/connections/:id/monitoring/refresh",
+  cloudOperationRateLimiter,
+  requireJsonContentType,
+  csrfProtection,
+  refreshConnectionMonitoring,
 );
 
 export default cloudRouter;

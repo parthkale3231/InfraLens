@@ -1,11 +1,13 @@
 import {
   createResourceSchema,
+  refreshCloudCostsSchema,
   resourceIdSchema,
   resourceQuerySchema,
   updateResourceSchema,
 } from "@infralens/shared";
 import type { Request, Response } from "express";
 import { AppError } from "../errors/AppError.js";
+import * as cloudMonitoringService from "../services/cloudMonitoring.service.js";
 import * as resourceService from "../services/resource.service.js";
 import { sendSuccess } from "../utils/apiResponse.js";
 import { getAuthenticatedUserId } from "../utils/authorization.js";
@@ -65,4 +67,27 @@ export async function getResourceStats(req: Request, res: Response): Promise<voi
   const stats = await resourceService.getResourceStats(ownerId);
 
   sendSuccess(res, "Infrastructure statistics retrieved", stats, 200);
+}
+
+export async function getResourceMetrics(req: Request, res: Response): Promise<void> {
+  const ownerId = getAuthenticatedUserId(req);
+  const resourceId = parseResourceIdParam(req.params["id"]);
+  const result = await cloudMonitoringService.getSingleResourceMetrics(
+    ownerId,
+    resourceId,
+  );
+
+  sendSuccess(res, "Resource CloudWatch metrics retrieved", result, 200);
+}
+
+export async function refreshResourceMetrics(req: Request, res: Response): Promise<void> {
+  const ownerId = getAuthenticatedUserId(req);
+  const resourceId = parseResourceIdParam(req.params["id"]);
+  refreshCloudCostsSchema.parse(req.body);
+  const result = await cloudMonitoringService.refreshSingleResourceMetrics(
+    ownerId,
+    resourceId,
+  );
+
+  sendSuccess(res, "Resource CloudWatch metrics refreshed", result, 200);
 }

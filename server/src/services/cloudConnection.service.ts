@@ -68,6 +68,17 @@ export interface CloudIntegrationPublicConfig {
   allowedRegions: readonly string[];
   allowlistConfigured: boolean;
   previewTtlMinutes: number;
+  costExplorerEnabled: boolean;
+  cloudWatchEnabled: boolean;
+  costExplorerRegion: string;
+  costCacheTtlMinutes: number;
+  metricsCacheTtlMinutes: number;
+  costMaxRequestsPerDay: number;
+  metricsMaxRequestsPerDay: number;
+  monitoringThresholds: {
+    cpuWarningPercent: number;
+    cpuCriticalPercent: number;
+  };
 }
 
 export function getPublicCloudIntegrationConfig(): CloudIntegrationPublicConfig {
@@ -81,6 +92,17 @@ export function getPublicCloudIntegrationConfig(): CloudIntegrationPublicConfig 
     allowlistConfigured:
       cfg.allowedRoleArns.length > 0 || cfg.allowedAccountIds.length > 0,
     previewTtlMinutes: cfg.previewTtlMinutes,
+    costExplorerEnabled: cfg.costExplorerEnabled,
+    cloudWatchEnabled: cfg.cloudWatchEnabled,
+    costExplorerRegion: cfg.costExplorerRegion,
+    costCacheTtlMinutes: cfg.costCacheTtlMinutes,
+    metricsCacheTtlMinutes: cfg.metricsCacheTtlMinutes,
+    costMaxRequestsPerDay: cfg.costMaxRequestsPerDay,
+    metricsMaxRequestsPerDay: cfg.metricsMaxRequestsPerDay,
+    monitoringThresholds: {
+      cpuWarningPercent: cfg.cpuWarningThresholdPercent,
+      cpuCriticalPercent: cfg.cpuCriticalThresholdPercent,
+    },
   };
 }
 
@@ -90,11 +112,17 @@ export function buildAwsSetupTemplate(externalId: string): AwsSetupTemplate {
     cfg.sourcePrincipalArn ??
     "arn:aws:iam::<BACKEND_ACCOUNT_ID>:role/<INFRALENS_SOURCE_ROLE>";
 
-  const readOnlyActions = [
+  const readOnlyActions: string[] = [
     "ec2:DescribeInstances",
     "rds:DescribeDBInstances",
     "s3:ListAllMyBuckets",
-  ] as const;
+  ];
+  if (cfg.costExplorerEnabled) {
+    readOnlyActions.push("ce:GetCostAndUsage");
+  }
+  if (cfg.cloudWatchEnabled) {
+    readOnlyActions.push("cloudwatch:GetMetricData");
+  }
 
   const trustPolicyJson = JSON.stringify(
     {
@@ -341,8 +369,7 @@ export async function updateCloudConnection(
     input.regions !== undefined &&
     (input.regions.length !== existing.regions.length ||
       input.regions.some((r, idx) => r !== existing.regions[idx]));
-  const roleChanged =
-    input.roleArn !== undefined && input.roleArn !== existing.roleArn;
+  const roleChanged = input.roleArn !== undefined && input.roleArn !== existing.roleArn;
   const accountChanged =
     input.accountId !== undefined && input.accountId !== existing.accountId;
 
@@ -474,7 +501,10 @@ export async function verifyCloudConnection(
       throw err;
     }
     if (roleChanged) {
-      await clearConnectionPreviews(connection.ownerId.toString(), connection._id.toString());
+      await clearConnectionPreviews(
+        connection.ownerId.toString(),
+        connection._id.toString(),
+      );
     }
   }
 

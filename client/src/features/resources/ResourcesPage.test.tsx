@@ -423,4 +423,244 @@ describe("ResourcesPage and CRUD flows", () => {
       ),
     ).toBeInTheDocument();
   });
+
+  it("displays separated AWS provider presence, S3 Health Unverified, CloudWatch observed/stale/unmonitored health, and accessible Details popover", async () => {
+    const user = userEvent.setup();
+
+    const s3Resource = {
+      id: "65f1a2b3c4d5e6f7a8b9c301",
+      name: "infralens-prod-artifacts",
+      provider: "AWS",
+      type: "S3",
+      environment: "PRODUCTION",
+      region: "ap-south-1",
+      status: "UNKNOWN",
+      monthlyCostUsd: "0.00",
+      costEstimateSet: false,
+      source: "CLOUD_IMPORT",
+      providerState: "bucket-present",
+      syncStatus: "SYNCED",
+      lastSyncedAt: "2026-12-19T09:50:00.000Z",
+      monitoring: {
+        hasSnapshot: true,
+        observedStatus: "UNKNOWN",
+        coverageStatus: "CAPACITY_METRICS_ONLY",
+        stale: false,
+        partialData: false,
+        observedAt: "2026-12-19T00:00:00.000Z",
+        fetchedAt: "2026-12-19T09:55:00.000Z",
+        expiresAt: "2026-12-19T10:10:00.000Z",
+        evaluations: [],
+        metricsSummary: [
+          {
+            id: "BucketSizeBytes",
+            label: "Bucket Size (StandardStorage)",
+            latestValue: 10485760,
+            unit: "Bytes",
+            hasData: true,
+            stat: "Average",
+          },
+        ],
+      },
+      tags: [],
+      metadata: { awsResourceId: "infralens-prod-artifacts" },
+      createdAt: "2026-12-18T08:00:00.000Z",
+      updatedAt: "2026-12-19T09:50:00.000Z",
+    };
+
+    const ec2ObservedResource = {
+      id: "65f1a2b3c4d5e6f7a8b9c302",
+      name: "checkout-ec2-node",
+      provider: "AWS",
+      type: "EC2",
+      environment: "PRODUCTION",
+      region: "ap-south-1",
+      status: "HEALTHY",
+      monthlyCostUsd: "0.00",
+      costEstimateSet: false,
+      source: "CLOUD_IMPORT",
+      providerState: "running",
+      syncStatus: "SYNCED",
+      lastSyncedAt: "2026-12-19T09:50:00.000Z",
+      monitoring: {
+        hasSnapshot: true,
+        observedStatus: "CRITICAL",
+        lastEvaluatedStatus: "CRITICAL",
+        coverageStatus: "MONITORING_AVAILABLE",
+        stale: false,
+        partialData: false,
+        observedAt: "2026-12-19T09:55:00.000Z",
+        fetchedAt: "2026-12-19T09:56:00.000Z",
+        expiresAt: "2026-12-19T10:11:00.000Z",
+        evaluations: [
+          {
+            metric: "CPUUtilization",
+            observedValue: 94.2,
+            unit: "%",
+            threshold: 90,
+            thresholdOperator: ">=",
+            windowDescription: "2 consecutive 5-minute intervals",
+            severity: "CRITICAL",
+            observedAt: "2026-12-19T09:55:00.000Z",
+            summary: "Sustained CPU utilization at 94.2%.",
+          },
+        ],
+        metricsSummary: [],
+      },
+      tags: [],
+      metadata: { awsResourceId: "i-ec2obs01" },
+      createdAt: "2026-12-18T08:00:00.000Z",
+      updatedAt: "2026-12-19T09:50:00.000Z",
+    };
+
+    const rdsStaleResource = {
+      id: "65f1a2b3c4d5e6f7a8b9c303",
+      name: "orders-rds-stale",
+      provider: "AWS",
+      type: "RDS",
+      environment: "PRODUCTION",
+      region: "ap-south-1",
+      status: "UNKNOWN",
+      monthlyCostUsd: "0.00",
+      costEstimateSet: false,
+      source: "CLOUD_IMPORT",
+      providerState: "available",
+      syncStatus: "SYNCED",
+      lastSyncedAt: "2026-12-19T09:00:00.000Z",
+      monitoring: {
+        hasSnapshot: true,
+        observedStatus: "STALE",
+        lastEvaluatedStatus: "WARNING",
+        coverageStatus: "MONITORING_AVAILABLE",
+        stale: true,
+        partialData: false,
+        observedAt: "2026-12-19T08:30:00.000Z",
+        fetchedAt: "2026-12-19T08:35:00.000Z",
+        expiresAt: "2026-12-19T08:50:00.000Z",
+        evaluations: [],
+        metricsSummary: [],
+      },
+      tags: [],
+      metadata: { awsResourceId: "orders-rds-stale" },
+      createdAt: "2026-12-18T08:00:00.000Z",
+      updatedAt: "2026-12-19T09:00:00.000Z",
+    };
+
+    const unmonitoredEc2 = {
+      id: "65f1a2b3c4d5e6f7a8b9c304",
+      name: "batch-ec2-unobserved",
+      provider: "AWS",
+      type: "EC2",
+      environment: "PRODUCTION",
+      region: "ap-south-1",
+      status: "UNKNOWN",
+      monthlyCostUsd: "0.00",
+      costEstimateSet: false,
+      source: "CLOUD_IMPORT",
+      providerState: "stopped",
+      syncStatus: "SYNCED",
+      lastSyncedAt: "2026-12-19T09:50:00.000Z",
+      monitoring: {
+        hasSnapshot: false,
+        observedStatus: "UNKNOWN",
+        coverageStatus: "NOT_MONITORED",
+        stale: false,
+        partialData: false,
+        evaluations: [],
+        metricsSummary: [],
+      },
+      tags: [],
+      metadata: { awsResourceId: "i-unobs04" },
+      createdAt: "2026-12-18T08:00:00.000Z",
+      updatedAt: "2026-12-19T09:50:00.000Z",
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>().mockImplementation(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/auth/me")) {
+          return okEnvelope({ user: TEST_AUTH_USER });
+        }
+        if (url.includes("/resources/stats")) {
+          return okEnvelope({
+            totalResources: 4,
+            healthyResources: 1,
+            warningResources: 0,
+            criticalResources: 0,
+            unknownResources: 3,
+            observedHealthResources: 1,
+            healthCoveragePercentage: 25,
+            healthPercentage: 25,
+            monthlyCostUsd: "0.00",
+            annualCostUsd: "0.00",
+            costEstimatedResources: 0,
+            unsetCostResources: 4,
+            costCoveragePercentage: 0,
+            byProvider: { AWS: 4 },
+            byEnvironment: { PRODUCTION: 4 },
+            byType: { S3: 1, EC2: 2, RDS: 1 },
+          });
+        }
+        if (url.includes("/simulations/active")) {
+          return okEnvelope({ simulation: null, overlay: null });
+        }
+        if (url.includes("/resources")) {
+          return okEnvelope({
+            resources: [
+              s3Resource,
+              ec2ObservedResource,
+              rdsStaleResource,
+              unmonitoredEc2,
+            ],
+            pagination: {
+              page: 1,
+              limit: 12,
+              total: 4,
+              totalPages: 1,
+              hasNextPage: false,
+              hasPreviousPage: false,
+            },
+          });
+        }
+        return okEnvelope(null);
+      }),
+    );
+
+    renderApp({ initialEntries: ["/resources"], seedUser: TEST_AUTH_USER });
+
+    expect(
+      (await screen.findAllByText("infralens-prod-artifacts")).length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("Present").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("Health Unverified").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("No Observation").length).toBeGreaterThanOrEqual(1);
+
+    // Open S3 health details popover -> shows Capacity Metrics Available & separated indicators
+    const s3DetailsBtns = screen.getAllByRole("button", {
+      name: /Inspect health details for infralens-prod-artifacts/i,
+    });
+    await user.click(s3DetailsBtns[0]!);
+    expect(await screen.findByText("Capacity Metrics Available")).toBeInTheDocument();
+    expect(screen.getByText("AWS Provider State")).toBeInTheDocument();
+    expect(screen.getByText("Last Successful Sync")).toBeInTheDocument();
+
+    // Open EC2 health details popover -> shows CPUUtilization threshold evidence
+    const ec2DetailsBtns = screen.getAllByRole("button", {
+      name: /Inspect health details for checkout-ec2-node/i,
+    });
+    await user.click(ec2DetailsBtns[0]!);
+    expect(
+      await screen.findByText(/Sustained CPU utilization at 94\.2%/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Threshold >= 90%/i)).toBeInTheDocument();
+
+    // Edit drawer clarifies manual recorded health preservation separately from AWS telemetry
+    await user.click(
+      screen.getByRole("button", { name: "Edit infralens-prod-artifacts" }),
+    );
+    expect(
+      await screen.findByText(/Manual assessment preserved across AWS cloud sync/i),
+    ).toBeInTheDocument();
+  });
 });

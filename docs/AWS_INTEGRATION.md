@@ -1,6 +1,11 @@
 # AWS Cloud Integration (Optional Read-Only Mode)
 
-InfraLens supports an optional, read-only Amazon Web Services (AWS) integration built on AWS SDK for JavaScript v3 (`@aws-sdk/client-sts`, `@aws-sdk/client-ec2`, `@aws-sdk/client-rds`, `@aws-sdk/client-s3`). Core InfraLens workflows—manual inventory, dependency mapping, incident management, RootLens, and non-destructive failure simulations—function normally when AWS integration is disabled.
+InfraLens supports an optional, read-only Amazon Web Services (AWS) integration built on AWS SDK for JavaScript v3 (`@aws-sdk/client-sts`, `@aws-sdk/client-ec2`, `@aws-sdk/client-rds`, `@aws-sdk/client-s3`, plus optional `@aws-sdk/client-cost-explorer` and `@aws-sdk/client-cloudwatch`). Core InfraLens workflows—manual inventory, dependency mapping, incident management, RootLens, and non-destructive failure simulations—function normally when AWS integration is disabled.
+
+See also:
+
+- [AWS Cost Explorer Expenditure Analytics](AWS_COST_ANALYTICS.md)
+- [AWS CloudWatch Resource Monitoring](AWS_MONITORING.md)
 
 ---
 
@@ -13,7 +18,7 @@ InfraLens supports an optional, read-only Amazon Web Services (AWS) integration 
   1. Accepts `STS:AssumeRole` with the exact connection-specific `ExternalId` and passes `STS:GetCallerIdentity` account verification.
   2. Rejects `STS:AssumeRole` with `AccessDenied` when `ExternalId` is omitted.
   3. Rejects `STS:AssumeRole` with `AccessDenied` when an incorrect `ExternalId` is supplied.
-  Any credentials returned from negative attempts are immediately discarded without use or persistence, and network/throttling errors are never treated as authorization rejection.
+     Any credentials returned from negative attempts are immediately discarded without use or persistence, and network/throttling errors are never treated as authorization rejection.
 - **Restrictive Session Policy & Least Privilege:** `STS:AssumeRole` attaches an inline session policy restricting the temporary credentials strictly to `ec2:DescribeInstances`, `rds:DescribeDBInstances`, and `s3:ListAllMyBuckets` (without session tags, so `sts:TagSession` is not required). Only commercial `arn:aws:iam::` role ARNs matching configured server allowlists (`AWS_INTEGRATION_ALLOWED_ROLE_ARNS` / `AWS_INTEGRATION_ALLOWED_ACCOUNT_IDS`) are accepted.
 - **Provider Abstraction:** `server/src/integrations/cloudProvider.ts` defines a provider-independent `CloudProviderAdapter` interface (`testConnection`, `discoverResources`, `normalizeResource`, `synchronizeResources`). Future GCP and Azure adapters can implement the same contract without changing the Resource model or UI workflow.
 
@@ -21,18 +26,18 @@ InfraLens supports an optional, read-only Amazon Web Services (AWS) integration 
 
 ## 2. Backend Environment Variables
 
-| Variable                               | Default                | Purpose                                                                           |
-| -------------------------------------- | ---------------------- | --------------------------------------------------------------------------------- |
-| `AWS_INTEGRATION_ENABLED`              | `false`                | Master switch enabling AWS integration endpoints                                  |
-| `AWS_INTEGRATION_MODE`                 | `assume_role`          | Required delegation mode (`assume_role` enforced at startup when enabled)         |
-| `AWS_PROFILE`                          | empty                  | Optional local non-production AWS CLI profile used only for backend source STS    |
-| `AWS_INTEGRATION_ALLOWED_ROLE_ARNS`    | empty                  | Comma-separated allowlist of permitted customer IAM Role ARNs                     |
-| `AWS_INTEGRATION_ALLOWED_ACCOUNT_IDS`  | empty                  | Comma-separated allowlist of permitted 12-digit AWS account IDs                   |
-| `AWS_INTEGRATION_DEFAULT_REGION`       | `ap-south-1`           | Default STS/regional endpoint for control operations                              |
-| `AWS_INTEGRATION_ALLOWED_REGIONS`      | `ap-south-1,us-east-1` | Comma-separated allowlist of permitted discovery regions                          |
-| `AWS_INTEGRATION_SOURCE_PRINCIPAL_ARN` | placeholder string     | Principal ARN shown in UI IAM trust-policy templates                              |
-| `AWS_REQUEST_TIMEOUT_MS`               | `8000`                 | Per-SDK command abort timeout (1000–30000ms)                                      |
-| `DISCOVERY_PREVIEW_TTL_MINUTES`        | `15`                   | Expiration lifetime of server-signed discovery previews                           |
+| Variable                               | Default                | Purpose                                                                        |
+| -------------------------------------- | ---------------------- | ------------------------------------------------------------------------------ |
+| `AWS_INTEGRATION_ENABLED`              | `false`                | Master switch enabling AWS integration endpoints                               |
+| `AWS_INTEGRATION_MODE`                 | `assume_role`          | Required delegation mode (`assume_role` enforced at startup when enabled)      |
+| `AWS_PROFILE`                          | empty                  | Optional local non-production AWS CLI profile used only for backend source STS |
+| `AWS_INTEGRATION_ALLOWED_ROLE_ARNS`    | empty                  | Comma-separated allowlist of permitted customer IAM Role ARNs                  |
+| `AWS_INTEGRATION_ALLOWED_ACCOUNT_IDS`  | empty                  | Comma-separated allowlist of permitted 12-digit AWS account IDs                |
+| `AWS_INTEGRATION_DEFAULT_REGION`       | `ap-south-1`           | Default STS/regional endpoint for control operations                           |
+| `AWS_INTEGRATION_ALLOWED_REGIONS`      | `ap-south-1,us-east-1` | Comma-separated allowlist of permitted discovery regions                       |
+| `AWS_INTEGRATION_SOURCE_PRINCIPAL_ARN` | placeholder string     | Principal ARN shown in UI IAM trust-policy templates                           |
+| `AWS_REQUEST_TIMEOUT_MS`               | `8000`                 | Per-SDK command abort timeout (1000–30000ms)                                   |
+| `DISCOVERY_PREVIEW_TTL_MINUTES`        | `15`                   | Expiration lifetime of server-signed discovery previews                        |
 
 Never store real AWS account IDs, role ARNs, or temporary session tokens in Git or `.env.example`.
 
@@ -142,5 +147,6 @@ npm run migrate:resources -w server -- --apply
 ## 7. Known Limitations & Testing Boundary
 
 - Dependency edges remain manually modeled (`ec2 -> rds`) rather than auto-inferred from VPC/region colocation.
-- Cost estimates are user-maintained (`Manual estimate`) rather than live AWS Cost Explorer billing ingestion.
-- **Verification Status:** All automated tests in `server/tests/unit/awsIntegration.test.ts`, `server/tests/integration/cloud.test.ts`, `server/tests/integration/resource.indexMigration.test.ts`, `client/src/features/integrations/CloudIntegrationsPage.test.tsx`, and `e2e/runAwsMockE2E.mjs` run using mocked AWS SDK clients/responses and isolated local `MongoMemoryServer` instances. Live AWS account verification has not yet been executed and requires configuring a real backend IAM identity and target read-only role outside the test suite.
+- **Cost Accounting Separation:** Manual per-resource estimates (`Resource.monthlyCostUsd`, defaulting to `Unset estimate` when `costEstimateSet: false`) remain strictly separate from optional account-level AWS Cost Explorer analytics (`CloudCostSnapshot`).
+- **Health Signal Separation:** Manually recorded health (`Resource.status`), AWS discovery `providerState` (e.g., green `Present` on S3), CloudWatch `observedStatus` (e.g., `Health Unverified` + `Capacity Metrics Available` on S3), sync status (`SYNCED`/`STALE`), and simulated failure overlays (`SimulationOverlay`) are stored and surfaced independently.
+- **Verification Boundary (Live vs. Mocked):** Delegated STS `AssumeRole` + `ExternalId` trust verification, S3 bucket discovery/import, Cost Explorer queries, and CloudWatch queries have been manually exercised against a developer AWS sandbox account outside CI, while all automated CI/Vitest suites (`server/tests/unit/awsIntegration.test.ts`, `server/tests/integration/cloud.test.ts`, `server/tests/integration/resource.indexMigration.test.ts`, `client/src/features/integrations/CloudIntegrationsPage.test.tsx`) and `e2e/runAwsMockE2E.mjs` run exclusively against deterministic mocked AWS SDK v3 clients and isolated local `MongoMemoryServer` instances without live AWS API calls.

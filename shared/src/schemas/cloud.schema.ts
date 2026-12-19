@@ -178,8 +178,51 @@ export const importCloudResourcesSchema = z.strictObject({
   environment: resourceEnvironmentSchema,
 });
 
+export const CLOUD_COST_METRICS = ["UnblendedCost"] as const;
+export const CLOUD_MONITORING_STATUSES = [
+  "HEALTHY",
+  "WARNING",
+  "CRITICAL",
+  "UNKNOWN",
+  "STALE",
+] as const;
+
+export const cloudCostMetricSchema = z.enum(CLOUD_COST_METRICS);
+export const cloudMonitoringStatusSchema = z.enum(CLOUD_MONITORING_STATUSES);
+
+export type CloudCostMetric = z.infer<typeof cloudCostMetricSchema>;
+export type CloudMonitoringStatus = z.infer<typeof cloudMonitoringStatusSchema>;
+
+export const refreshCloudCostsSchema = z.strictObject({
+  confirmBillableRequest: z.literal(true, {
+    error: "Explicit confirmation is required before querying AWS Cost Explorer.",
+  }),
+});
+
+export const refreshCloudMonitoringSchema = z.strictObject({
+  confirmBillableRequest: z.literal(true, {
+    error: "Explicit confirmation is required before querying AWS CloudWatch.",
+  }),
+  regions: uniqueRegionsSchema.optional(),
+});
+
+export const cloudMonitoringQuerySchema = z.strictObject({
+  region: awsRegionSchema.optional(),
+  type: z.enum(["EC2", "RDS", "S3"]).optional(),
+  status: cloudMonitoringStatusSchema.optional(),
+  search: z
+    .string()
+    .trim()
+    .max(100, "Search query must not exceed 100 characters")
+    .transform((value) => (value.length > 0 ? value : undefined))
+    .optional(),
+});
+
 export type CreateCloudConnectionInput = z.infer<typeof createCloudConnectionSchema>;
 export type UpdateCloudConnectionInput = z.infer<typeof updateCloudConnectionSchema>;
 export type VerifyCloudConnectionInput = z.infer<typeof verifyCloudConnectionSchema>;
 export type DiscoverCloudResourcesInput = z.infer<typeof discoverCloudResourcesSchema>;
 export type ImportCloudResourcesInput = z.infer<typeof importCloudResourcesSchema>;
+export type RefreshCloudCostsInput = z.infer<typeof refreshCloudCostsSchema>;
+export type RefreshCloudMonitoringInput = z.infer<typeof refreshCloudMonitoringSchema>;
+export type CloudMonitoringQueryInput = z.infer<typeof cloudMonitoringQuerySchema>;

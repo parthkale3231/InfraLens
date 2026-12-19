@@ -28,6 +28,12 @@ const USD_PRECISE_FORMATTER = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 2,
 });
 
+function normalizeZeroForCurrency(numeric: number, decimals: number): number {
+  const factor = 10 ** decimals;
+  const rounded = Math.round(numeric * factor);
+  return rounded === 0 ? 0 : numeric;
+}
+
 export function formatUsd(
   amountUsd: number | string | null | undefined,
   options: { compactWhole?: boolean; fallback?: string } = {},
@@ -38,16 +44,16 @@ export function formatUsd(
     return fallback;
   }
 
-  const numeric = typeof amountUsd === "string" ? Number(amountUsd) : amountUsd;
-  if (!Number.isFinite(numeric)) {
+  const rawNumeric = typeof amountUsd === "string" ? Number(amountUsd) : amountUsd;
+  if (!Number.isFinite(rawNumeric)) {
     return fallback;
   }
 
-  if (compactWhole && Number.isInteger(numeric)) {
-    return USD_WHOLE_FORMATTER.format(numeric);
+  if (compactWhole && Number.isInteger(rawNumeric)) {
+    return USD_WHOLE_FORMATTER.format(normalizeZeroForCurrency(rawNumeric, 0));
   }
 
-  return USD_PRECISE_FORMATTER.format(numeric);
+  return USD_PRECISE_FORMATTER.format(normalizeZeroForCurrency(rawNumeric, 2));
 }
 
 export function formatUsdFromCents(
@@ -59,6 +65,85 @@ export function formatUsdFromCents(
   }
 
   return formatUsd(cents / 100, options);
+}
+
+export function formatCurrencyWithCode(
+  amount: string | number | null | undefined,
+  currency: string | null | undefined = "USD",
+  fallback = "Unavailable",
+): string {
+  if (amount === null || amount === undefined || amount === "") {
+    return fallback;
+  }
+  const rawNumeric = typeof amount === "string" ? Number(amount) : amount;
+  if (!Number.isFinite(rawNumeric)) {
+    return fallback;
+  }
+  const code = currency && /^[A-Z]{3}$/.test(currency) ? currency : "USD";
+  const roundedToFour = Math.round(Math.abs(rawNumeric) * 10_000);
+  if (roundedToFour === 0) {
+    try {
+      return new Intl.NumberFormat("en-US", {
+        style: "currency",
+        currency: code,
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }).format(0);
+    } catch {
+      return `${code} 0.00`;
+    }
+  }
+
+  const isSubCent = Math.abs(rawNumeric) < 0.01;
+  const decimals = isSubCent ? 4 : 2;
+  const numeric = normalizeZeroForCurrency(rawNumeric, decimals);
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: code,
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    }).format(numeric);
+  } catch {
+    return `${code} ${numeric.toFixed(decimals)}`;
+  }
+}
+
+export function formatBytes(
+  bytes: number | null | undefined,
+  fallback = "Unavailable",
+): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) {
+    return fallback;
+  }
+  if (bytes === 0) return "0 B";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+  const idx = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+  const scaled = bytes / 1024 ** idx;
+  return `${scaled >= 100 || idx === 0 ? scaled.toFixed(0) : scaled.toFixed(2)} ${units[idx]}`;
+}
+
+export function formatMetricValue(
+  value: number | null | undefined,
+  unit: string,
+  fallback = "No data",
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return fallback;
+  }
+  if (unit === "Bytes") {
+    return formatBytes(value, fallback);
+  }
+  if (unit === "%") {
+    return `${value.toFixed(1)}%`;
+  }
+  if (unit === "ms") {
+    return `${value.toFixed(2)} ms`;
+  }
+  if (unit === "Count") {
+    return new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 }).format(value);
+  }
+  return `${value} ${unit}`;
 }
 
 export function formatDurationMs(

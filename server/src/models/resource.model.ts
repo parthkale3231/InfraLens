@@ -6,6 +6,7 @@ import {
   RESOURCE_STATUSES,
   RESOURCE_SYNC_STATUSES,
   RESOURCE_TYPES,
+  type CloudMonitoringStatus,
   type ResourceEnvironment,
   type ResourceMetadataValue,
   type ResourceProvider,
@@ -15,6 +16,10 @@ import {
   type ResourceType,
 } from "@infralens/shared";
 import mongoose, { type HydratedDocument, type Model } from "mongoose";
+import type {
+  IMonitoringHealthEvaluation,
+  MonitoringCoverageStatus,
+} from "./cloudMetricSnapshot.model.js";
 
 export interface IResource {
   ownerId: mongoose.Types.ObjectId;
@@ -45,6 +50,31 @@ export interface IResource {
 
 export type ResourceDocument = HydratedDocument<IResource>;
 
+export interface ResourceMonitoringMetricSummaryDto {
+  id: string;
+  label: string;
+  latestValue: number | null;
+  unit: string;
+  hasData: boolean;
+  stat: string;
+  latestTimestamp?: string;
+}
+
+export interface ResourceMonitoringSummaryDto {
+  hasSnapshot: boolean;
+  observedStatus: CloudMonitoringStatus;
+  lastEvaluatedStatus?: CloudMonitoringStatus;
+  coverageStatus: MonitoringCoverageStatus | "NOT_MONITORED";
+  stale: boolean;
+  partialData: boolean;
+  observedAt?: string;
+  fetchedAt?: string;
+  expiresAt?: string;
+  s3StorageClassCoverageNote?: string;
+  evaluations: IMonitoringHealthEvaluation[];
+  metricsSummary: ResourceMonitoringMetricSummaryDto[];
+}
+
 export interface ResourceDto {
   id: string;
   name: string;
@@ -62,6 +92,7 @@ export interface ResourceDto {
   providerState?: string;
   syncStatus?: ResourceSyncStatus;
   lastSyncedAt?: string;
+  monitoring?: ResourceMonitoringSummaryDto;
   description?: string;
   tags: string[];
   metadata: Record<string, ResourceMetadataValue>;

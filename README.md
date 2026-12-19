@@ -63,22 +63,24 @@ npm run dev
 
 ### Available Commands
 
-| Command            | Purpose                                                            |
-| ------------------ | ------------------------------------------------------------------ |
-| npm run dev        | Start development servers                                          |
-| npm run build      | Build all workspaces                                               |
-| npm run lint       | Run ESLint                                                         |
-| npm run typecheck  | Validate TypeScript                                                |
-| `npm test`         | Run automated backend and client tests                             |
+| Command                | Purpose                                                                        |
+| ---------------------- | ------------------------------------------------------------------------------ |
+| npm run dev            | Start development servers                                                      |
+| npm run build          | Build all workspaces                                                           |
+| npm run lint           | Run ESLint                                                                     |
+| npm run typecheck      | Validate TypeScript                                                            |
+| `npm test`             | Run automated backend and client tests                                         |
 | `npm run test:e2e`     | Run real Chromium E2E verification with isolated MongoMemoryServer             |
-| `npm run test:e2e:aws` | Run real Chromium mocked-AWS integration E2E verification (isolated test mode)   |
-| `npm run format`   | Format source files                                                |
-| npm run verify     | Run typecheck, lint, format, test, and build                       |
+| `npm run test:e2e:aws` | Run real Chromium mocked-AWS integration E2E verification (isolated test mode) |
+| `npm run format`       | Format source files                                                            |
+| npm run verify         | Run typecheck, lint, format, test, and build                                   |
 
 ## Documentation
 
 - [Infrastructure Inventory Management](docs/INFRASTRUCTURE.md)
 - [AWS Cloud Integration (Read-Only)](docs/AWS_INTEGRATION.md)
+- [AWS Cost Explorer Expenditure Analytics](docs/AWS_COST_ANALYTICS.md)
+- [AWS CloudWatch Resource Monitoring](docs/AWS_MONITORING.md)
 - [Dependency Mapping & Failure Impact](docs/DEPENDENCIES.md)
 - [Incident Management & Lifecycle](docs/INCIDENTS.md)
 - [Root Cause Analysis (RootLens)](docs/ROOT_CAUSE_ANALYSIS.md)

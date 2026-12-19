@@ -41,6 +41,18 @@ const FRIENDLY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     "Simulated root cause analysis is only available while a simulation is active.",
   AWS_INTEGRATION_DISABLED:
     "AWS cloud integration is currently disabled by server configuration.",
+  AWS_COST_EXPLORER_DISABLED:
+    "AWS Cost Explorer analytics is disabled by server configuration.",
+  AWS_CLOUDWATCH_DISABLED:
+    "AWS CloudWatch monitoring is disabled by server configuration.",
+  AWS_COST_EXPLORER_NOT_ENABLED:
+    "AWS Cost Explorer is not activated in AWS Billing & Cost Management for this account.",
+  AWS_BILLING_UNAVAILABLE:
+    "AWS billing records are not yet available for this period (new accounts can take up to 24 hours).",
+  CLOUD_API_BUDGET_EXCEEDED:
+    "Daily application request limit reached for this AWS API. Showing cached data if available.",
+  UNSUPPORTED_MONITORING_RESOURCE:
+    "CloudWatch monitoring refresh is only available for AWS-imported EC2, RDS, and S3 resources.",
   AWS_INTEGRATION_MODE_UNSAFE:
     "Server AWS authentication mode must be set to delegated STS AssumeRole.",
   AWS_ROLE_NOT_ALLOWED:
@@ -51,8 +63,7 @@ const FRIENDLY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     "AWS denied AssumeRole or read-only access. Check the trust policy External ID and IAM permissions.",
   AWS_ACCOUNT_MISMATCH:
     "The verified AWS account ID does not match the IAM Role ARN target account.",
-  AWS_THROTTLED:
-    "AWS STS rate-limited verification requests. Wait a moment and retry.",
+  AWS_THROTTLED: "AWS STS rate-limited verification requests. Wait a moment and retry.",
   AWS_CONFIGURATION_ERROR:
     "Backend AWS STS credentials or region configuration cannot verify this role.",
   AWS_CONNECTION_FAILED:
@@ -82,6 +93,14 @@ export function getFriendlyErrorMessage(
   fallback = "An unexpected error occurred. Please try again.",
 ): string {
   if (error instanceof ApiClientError) {
+    if (
+      error.code === "AWS_ACCESS_DENIED" &&
+      (error.message.includes("ce:GetCostAndUsage") ||
+        error.message.includes("cloudwatch:GetMetricData"))
+    ) {
+      return error.message;
+    }
+
     const mapped = FRIENDLY_ERROR_MESSAGES[error.code];
     if (mapped) {
       return mapped;

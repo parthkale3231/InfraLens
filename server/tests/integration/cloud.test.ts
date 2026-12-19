@@ -8,12 +8,19 @@ import {
   isDatabaseConnected,
 } from "../../src/config/database.js";
 import { env } from "../../src/config/env.js";
+import {
+  resetAwsClientFactoryForTesting,
+  setAwsClientFactoryForTesting,
+} from "../../src/integrations/aws/awsClientFactory.js";
 import type {
   CloudDiscoveryResult,
   CloudProviderAdapter,
   NormalizedCloudResource,
 } from "../../src/integrations/cloudProvider.js";
+import { CloudApiBudgetModel } from "../../src/models/cloudApiBudget.model.js";
 import { CloudConnectionModel } from "../../src/models/cloudConnection.model.js";
+import { CloudCostSnapshotModel } from "../../src/models/cloudCostSnapshot.model.js";
+import { CloudMetricSnapshotModel } from "../../src/models/cloudMetricSnapshot.model.js";
 import { DependencyModel } from "../../src/models/dependency.model.js";
 import { DiscoveryPreviewModel } from "../../src/models/discoveryPreview.model.js";
 import { IncidentModel } from "../../src/models/incident.model.js";
@@ -88,6 +95,10 @@ describe("Cloud Integrations & Sync API integration (isolated MongoMemoryServer)
   let mongod: MongoMemoryServer;
   const origEnvSnapshot = {
     enabled: env.AWS_INTEGRATION_ENABLED,
+    costExplorerEnabled: env.AWS_COST_EXPLORER_ENABLED,
+    cloudWatchEnabled: env.AWS_CLOUDWATCH_ENABLED,
+    costMaxRequestsPerDay: env.AWS_COST_MAX_REQUESTS_PER_DAY,
+    metricsMaxRequestsPerDay: env.AWS_METRICS_MAX_REQUESTS_PER_DAY,
     allowedRoles: [...env.AWS_INTEGRATION_ALLOWED_ROLE_ARNS],
     allowedAccounts: [...env.AWS_INTEGRATION_ALLOWED_ACCOUNT_IDS],
     allowedRegions: [...env.AWS_INTEGRATION_ALLOWED_REGIONS],
@@ -197,13 +208,24 @@ describe("Cloud Integrations & Sync API integration (isolated MongoMemoryServer)
     await Promise.all([
       UserModel.deleteMany({}),
       CloudConnectionModel.deleteMany({}),
-      DiscoveryPreviewModel.deleteMany({}),
-      ResourceModel.deleteMany({}),
+      CloudCostSnapshotModel.deleteMany({}),
+      CloudMetricSnapshotModel.deleteMany({}),
+      CloudApiBudgetModel.deleteMany({}),
       DependencyModel.deleteMany({}),
+      DiscoveryPreviewModel.deleteMany({}),
       IncidentModel.deleteMany({}),
+      ResourceModel.deleteMany({}),
     ]);
 
+    resetAwsClientFactoryForTesting();
+
     (env as { AWS_INTEGRATION_ENABLED: boolean }).AWS_INTEGRATION_ENABLED = true;
+    (env as { AWS_COST_EXPLORER_ENABLED: boolean }).AWS_COST_EXPLORER_ENABLED = false;
+    (env as { AWS_CLOUDWATCH_ENABLED: boolean }).AWS_CLOUDWATCH_ENABLED = false;
+    (env as { AWS_COST_MAX_REQUESTS_PER_DAY: number }).AWS_COST_MAX_REQUESTS_PER_DAY = 10;
+    (
+      env as { AWS_METRICS_MAX_REQUESTS_PER_DAY: number }
+    ).AWS_METRICS_MAX_REQUESTS_PER_DAY = 50;
     (
       env as { AWS_INTEGRATION_ALLOWED_ROLE_ARNS: string[] }
     ).AWS_INTEGRATION_ALLOWED_ROLE_ARNS = [ALLOWED_ROLE_ARN];
@@ -254,8 +276,13 @@ describe("Cloud Integrations & Sync API integration (isolated MongoMemoryServer)
 
   afterAll(async () => {
     resetCloudProviderAdapterForTesting();
+    resetAwsClientFactoryForTesting();
     Object.assign(env, {
       AWS_INTEGRATION_ENABLED: origEnvSnapshot.enabled,
+      AWS_COST_EXPLORER_ENABLED: origEnvSnapshot.costExplorerEnabled,
+      AWS_CLOUDWATCH_ENABLED: origEnvSnapshot.cloudWatchEnabled,
+      AWS_COST_MAX_REQUESTS_PER_DAY: origEnvSnapshot.costMaxRequestsPerDay,
+      AWS_METRICS_MAX_REQUESTS_PER_DAY: origEnvSnapshot.metricsMaxRequestsPerDay,
       AWS_INTEGRATION_ALLOWED_ROLE_ARNS: origEnvSnapshot.allowedRoles,
       AWS_INTEGRATION_ALLOWED_ACCOUNT_IDS: origEnvSnapshot.allowedAccounts,
       AWS_INTEGRATION_ALLOWED_REGIONS: origEnvSnapshot.allowedRegions,
@@ -1030,5 +1057,831 @@ describe("Cloud Integrations & Sync API integration (isolated MongoMemoryServer)
 
     // Keep unused vi import satisfied in file
     expect(typeof vi.fn).toBe("function");
+  });
+
+  it("enforces Cost Explorer capability toggle, confirmation, caching, concurrent deduplication, daily budgets, and stats separation", async () => {
+    const ownerA = await registerAgent("FinOps Owner", "finops@example.com");
+    const ownerB = await registerAgent("Other Tenant", "otherfinops@example.com");
+
+    const createRes = await ownerA
+      .post("/api/v1/cloud/connections")
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({
+        provider: "AWS",
+        displayName: "AWS FinOps Account",
+        regions: ["ap-south-1"],
+        roleArn: ALLOWED_ROLE_ARN,
+      });
+    const connId = createRes.body.data.connection.id as string;
+
+    await ownerA
+      .post(`/api/v1/cloud/connections/${connId}/verify`)
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ roleArn: ALLOWED_ROLE_ARN });
+
+    // 1. Disabled Cost Explorer rejects POST refresh cleanly while GET returns cache metadata (0 AWS calls)
+    const getDisabled = await ownerA.get(`/api/v1/cloud/connections/${connId}/costs`);
+    expect(getDisabled.status).toBe(200);
+    expect(getDisabled.body.data.enabled).toBe(false);
+    expect(getDisabled.body.data.cacheState).toBe("EMPTY");
+
+    const postDisabled = await ownerA
+      .post(`/api/v1/cloud/connections/${connId}/costs/refresh`)
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ confirmBillableRequest: true });
+    expect(postDisabled.status).toBe(503);
+    expect(postDisabled.body.code).toBe("AWS_COST_EXPLORER_DISABLED");
+
+    // 2. Enable Cost Explorer + inject mocked AWS SDK client factory
+    (env as { AWS_COST_EXPLORER_ENABLED: boolean }).AWS_COST_EXPLORER_ENABLED = true;
+    (env as { AWS_COST_MAX_REQUESTS_PER_DAY: number }).AWS_COST_MAX_REQUESTS_PER_DAY = 2;
+
+    // Missing confirmation body rejected
+    const missingConfirm = await ownerA
+      .post(`/api/v1/cloud/connections/${connId}/costs/refresh`)
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ confirmBillableRequest: false });
+    expect(missingConfirm.status).toBe(400);
+
+    // Owner B cannot view or refresh Owner A's costs
+    const crossGet = await ownerB.get(`/api/v1/cloud/connections/${connId}/costs`);
+    expect(crossGet.status).toBe(404);
+
+    let ceCalls = 0;
+    let releaseCeGate!: () => void;
+    let enteredCeGate!: () => void;
+    const ceEntered = new Promise<void>((r) => {
+      enteredCeGate = r;
+    });
+    const ceHold = new Promise<void>((r) => {
+      releaseCeGate = r;
+    });
+    const holdOnFirst = { active: true };
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const ceSend = vi.fn().mockImplementation(async () => {
+      ceCalls += 1;
+      if (holdOnFirst.active) {
+        holdOnFirst.active = false;
+        enteredCeGate();
+        await ceHold;
+      }
+      if (ceCalls >= 2) {
+        throw Object.assign(new Error("AccessDenied"), {
+          name: "AccessDenied",
+          $metadata: { httpStatusCode: 403 },
+        });
+      }
+      return {
+        ResultsByTime: [
+          {
+            TimePeriod: { Start: todayStr, End: todayStr },
+            Estimated: true,
+            Groups: [
+              {
+                Keys: ["Amazon Simple Storage Service"],
+                Metrics: { UnblendedCost: { Amount: "12.45", Unit: "USD" } },
+              },
+            ],
+          },
+        ],
+      };
+    });
+
+    setAwsClientFactoryForTesting({
+      createStsClient: (_region, creds) =>
+        ({
+          send: vi.fn().mockResolvedValue(
+            creds
+              ? { Account: ALLOWED_ACCOUNT }
+              : {
+                  Credentials: {
+                    AccessKeyId: "ASIAIOSFODNN7EXAMPLE",
+                    SecretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+                    SessionToken: "mock-token",
+                  },
+                },
+          ),
+        }) as never,
+      createEc2Client: vi.fn() as never,
+      createRdsClient: vi.fn() as never,
+      createS3Client: vi.fn() as never,
+      createCostExplorerClient: () => ({ send: ceSend }) as never,
+    });
+
+    // Two concurrent refreshes deduplicate into ONE billable AWS SDK call
+    const req1 = ownerA
+      .post(`/api/v1/cloud/connections/${connId}/costs/refresh`)
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ confirmBillableRequest: true })
+      .then((res) => res);
+    await ceEntered;
+
+    const originalFindOne = CloudConnectionModel.findOne.bind(CloudConnectionModel);
+    let resolveReq2EnteredService!: () => void;
+    const req2EnteredService = new Promise<void>((r) => {
+      resolveReq2EnteredService = r;
+    });
+    const findOneSpy = vi
+      .spyOn(CloudConnectionModel, "findOne")
+      .mockImplementationOnce((...args: unknown[]) => {
+        resolveReq2EnteredService();
+        findOneSpy.mockRestore();
+        return originalFindOne(...(args as [never]));
+      });
+
+    const req2 = ownerA
+      .post(`/api/v1/cloud/connections/${connId}/costs/refresh`)
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ confirmBillableRequest: true })
+      .then((res) => res);
+
+    await req2EnteredService;
+    await new Promise((r) => setTimeout(r, 30));
+
+    releaseCeGate();
+    const [res1, res2] = await Promise.all([req1, req2]);
+    expect(res1.status).toBe(200);
+    expect(res2.status).toBe(200);
+    expect(ceCalls).toBe(1);
+    expect(res1.body.data.snapshot.currentMonthToDateAmount).toBe("12.45");
+    expect(res1.body.data.budget).toMatchObject({
+      requestsUsed: 1,
+      requestsLimit: 2,
+      requestsRemaining: 1,
+    });
+
+    // Subsequent GET reads cache cleanly (0 extra AWS calls) & exposes separate cachedAwsCostSummary on stats
+    const statsRes = await ownerA.get("/api/v1/resources/stats");
+    expect(statsRes.status).toBe(200);
+    expect(statsRes.body.data.monthlyCostUsd).toBe("0.00");
+    expect(statsRes.body.data.cachedAwsCostSummary).toMatchObject({
+      available: true,
+      currentMonthToDateAmount: "12.45",
+      currency: "USD",
+    });
+
+    // Next refresh fails with AccessDenied -> preserves cached $12.45 summary!
+    const failedRefresh = await ownerA
+      .post(`/api/v1/cloud/connections/${connId}/costs/refresh`)
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ confirmBillableRequest: true });
+    expect(failedRefresh.status).toBe(403);
+    expect(failedRefresh.body.code).toBe("AWS_ACCESS_DENIED");
+
+    const preservedGet = await ownerA.get(`/api/v1/cloud/connections/${connId}/costs`);
+    expect(preservedGet.status).toBe(200);
+    expect(preservedGet.body.data.snapshot.currentMonthToDateAmount).toBe("12.45");
+    expect(preservedGet.body.data.snapshot.lastRefreshErrorCode).toBe(
+      "AWS_ACCESS_DENIED",
+    );
+
+    // Third attempt today exceeds daily budget (limit=2) -> 429 before invoking CE SDK
+    const overBudget = await ownerA
+      .post(`/api/v1/cloud/connections/${connId}/costs/refresh`)
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ confirmBillableRequest: true });
+    expect(overBudget.status).toBe(429);
+    expect(overBudget.body.code).toBe("CLOUD_API_BUDGET_EXCEEDED");
+    expect(ceCalls).toBe(2);
+
+    // Disconnected account cannot refresh costs
+    await ownerA
+      .post(`/api/v1/cloud/connections/${connId}/disconnect`)
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest");
+    const disconnRefresh = await ownerA
+      .post(`/api/v1/cloud/connections/${connId}/costs/refresh`)
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ confirmBillableRequest: true });
+    expect(disconnRefresh.status).toBe(400);
+  });
+
+  it("enforces CloudWatch monitoring budgets, keeps UNKNOWN recorded health separate, exposes RootLens evidence, and reports unset dashboard stats", async () => {
+    const ownerA = await registerAgent("SRE Monitoring", "sre.mon@example.com");
+
+    const createRes = await ownerA
+      .post("/api/v1/cloud/connections")
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({
+        provider: "AWS",
+        displayName: "AWS Prod Monitoring",
+        regions: ["ap-south-1"],
+        roleArn: ALLOWED_ROLE_ARN,
+      });
+    const connId = createRes.body.data.connection.id as string;
+
+    await ownerA
+      .post(`/api/v1/cloud/connections/${connId}/verify`)
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ roleArn: ALLOWED_ROLE_ARN });
+
+    const discRes = await ownerA
+      .post(`/api/v1/cloud/connections/${connId}/discover`)
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({});
+    const impRes = await ownerA
+      .post(`/api/v1/cloud/connections/${connId}/import`)
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({
+        previewToken: discRes.body.data.previewToken,
+        selectedResourceKeys: [discRes.body.data.resources[0].discoveryKey],
+        environment: "PRODUCTION",
+      });
+    const importedId = impRes.body.data.resources[0].id as string;
+
+    // Dashboard stats cleanly report 1 UNKNOWN resource with unset estimate (never 0% healthy without context)
+    const initialStats = await ownerA.get("/api/v1/resources/stats");
+    expect(initialStats.status).toBe(200);
+    expect(initialStats.body.data).toMatchObject({
+      totalResources: 1,
+      unknownResources: 1,
+      observedHealthResources: 0,
+      costEstimatedResources: 0,
+      unsetCostResources: 1,
+      monthlyCostUsd: "0.00",
+    });
+
+    // Manual resource cannot refresh CloudWatch metrics
+    const manualRes = await ownerA
+      .post("/api/v1/resources")
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({
+        name: "api-gateway-upstream",
+        provider: "AWS",
+        type: "API_SERVICE",
+        environment: "PRODUCTION",
+        region: "ap-south-1",
+        status: "HEALTHY",
+        monthlyCostUsd: "0.00",
+      });
+    const gatewayId = manualRes.body.data.resource.id as string;
+
+    await ownerA
+      .post(`/api/v1/resources/${gatewayId}/dependencies`)
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ dependencyId: importedId });
+
+    (env as { AWS_CLOUDWATCH_ENABLED: boolean }).AWS_CLOUDWATCH_ENABLED = true;
+
+    const cwUnsupported = await ownerA
+      .post(`/api/v1/resources/${gatewayId}/metrics/refresh`)
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ confirmBillableRequest: true });
+    expect(cwUnsupported.status).toBe(400);
+    expect(cwUnsupported.body.code).toBe("UNSUPPORTED_MONITORING_RESOURCE");
+
+    setAwsClientFactoryForTesting({
+      createStsClient: (_region, creds) =>
+        ({
+          send: vi.fn().mockResolvedValue(
+            creds
+              ? { Account: ALLOWED_ACCOUNT }
+              : {
+                  Credentials: {
+                    AccessKeyId: "ASIAIOSFODNN7EXAMPLE",
+                    SecretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+                    SessionToken: "mock-token",
+                  },
+                },
+          ),
+        }) as never,
+      createEc2Client: vi.fn() as never,
+      createRdsClient: vi.fn() as never,
+      createS3Client: vi.fn() as never,
+      createCloudWatchClient: () =>
+        ({
+          send: vi.fn().mockImplementation(
+            async (cmd: {
+              input: {
+                MetricDataQueries?: Array<{
+                  Id?: string;
+                  MetricStat?: { Metric?: { MetricName?: string } };
+                }>;
+              };
+            }) => {
+              const results = (cmd.input.MetricDataQueries ?? []).map((q) => {
+                if (q.MetricStat?.Metric?.MetricName === "CPUUtilization") {
+                  return {
+                    Id: q.Id,
+                    Timestamps: [
+                      new Date("2026-12-19T10:00:00Z"),
+                      new Date("2026-12-19T10:05:00Z"),
+                    ],
+                    Values: [93.2, 95.8],
+                  };
+                }
+                return { Id: q.Id, Timestamps: [], Values: [] };
+              });
+              return { MetricDataResults: results };
+            },
+          ),
+        }) as never,
+    });
+
+    const refreshMon = await ownerA
+      .post(`/api/v1/cloud/connections/${connId}/monitoring/refresh`)
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ confirmBillableRequest: true });
+    expect(refreshMon.status).toBe(200);
+    expect(refreshMon.body.data.summary).toMatchObject({
+      totalMonitoredResources: 1,
+      critical: 1,
+    });
+
+    // Recorded health on the EC2 resource MUST stay UNKNOWN (CloudWatch never mutates Resource.status!)
+    const resourceGet = await ownerA.get(`/api/v1/resources/${importedId}`);
+    expect(resourceGet.status).toBe(200);
+    expect(resourceGet.body.data.resource.status).toBe("UNKNOWN");
+
+    // RootLens attaches supplementary non-causal monitoringEvidence for upstream gateway!
+    const rcaRes = await ownerA.get(`/api/v1/resources/${gatewayId}/root-cause`);
+    expect(rcaRes.status).toBe(200);
+    expect(rcaRes.body.data.monitoringEvidence).toHaveLength(1);
+    expect(rcaRes.body.data.monitoringEvidence[0]).toMatchObject({
+      resourceId: importedId,
+      observedStatus: "CRITICAL",
+    });
+  });
+
+  it("enriches Resources list/detail with separated S3 capacity-only, EC2/RDS observed, stale, unmonitored states while preserving manual health and simulation isolation", async () => {
+    const owner = await registerAgent("Health Visibility", "health.vis@example.com");
+    (env as { AWS_CLOUDWATCH_ENABLED: boolean }).AWS_CLOUDWATCH_ENABLED = true;
+
+    const createRes = await owner
+      .post("/api/v1/cloud/connections")
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({
+        provider: "AWS",
+        displayName: "AWS Health Separation",
+        regions: ["ap-south-1"],
+        roleArn: ALLOWED_ROLE_ARN,
+      });
+    const connId = createRes.body.data.connection.id as string;
+
+    const s3Asset = {
+      discoveryKey: `AWS:${ALLOWED_ACCOUNT}:global:S3:infralens-prod-bucket`,
+      name: "infralens-prod-bucket",
+      provider: "AWS" as const,
+      type: "S3" as const,
+      region: "ap-south-1",
+      cloudAccountId: ALLOWED_ACCOUNT,
+      cloudScope: "global",
+      externalResourceId: "infralens-prod-bucket",
+      externalResourceArn: "arn:aws:s3:::infralens-prod-bucket",
+      providerState: "bucket-present",
+      status: "UNKNOWN" as const,
+      monthlyCostUsd: "0.00" as const,
+      costEstimateSet: false as const,
+      tags: [],
+      metadata: { awsResourceId: "infralens-prod-bucket", bucketRegion: "ap-south-1" },
+    };
+
+    const ec2Asset = {
+      discoveryKey: `AWS:${ALLOWED_ACCOUNT}:ap-south-1:EC2:i-ec2health01`,
+      name: "web-ec2-01",
+      provider: "AWS" as const,
+      type: "EC2" as const,
+      region: "ap-south-1",
+      cloudAccountId: ALLOWED_ACCOUNT,
+      cloudScope: "ap-south-1",
+      externalResourceId: "i-ec2health01",
+      providerState: "running",
+      status: "UNKNOWN" as const,
+      monthlyCostUsd: "0.00" as const,
+      costEstimateSet: false as const,
+      tags: [],
+      metadata: { awsResourceId: "i-ec2health01", instanceType: "t3.small" },
+    };
+
+    const rdsAsset = {
+      discoveryKey: `AWS:${ALLOWED_ACCOUNT}:ap-south-1:RDS:orders-db-01`,
+      name: "orders-db-01",
+      provider: "AWS" as const,
+      type: "RDS" as const,
+      region: "ap-south-1",
+      cloudAccountId: ALLOWED_ACCOUNT,
+      cloudScope: "ap-south-1",
+      externalResourceId: "orders-db-01",
+      providerState: "available",
+      status: "UNKNOWN" as const,
+      monthlyCostUsd: "0.00" as const,
+      costEstimateSet: false as const,
+      tags: [],
+      metadata: {
+        awsResourceId: "orders-db-01",
+        engine: "postgres",
+        allocatedStorageGb: 100,
+      },
+    };
+
+    const unmonitoredEc2Asset = {
+      discoveryKey: `AWS:${ALLOWED_ACCOUNT}:ap-south-1:EC2:i-unmonitored02`,
+      name: "worker-ec2-02",
+      provider: "AWS" as const,
+      type: "EC2" as const,
+      region: "ap-south-1",
+      cloudAccountId: ALLOWED_ACCOUNT,
+      cloudScope: "ap-south-1",
+      externalResourceId: "i-unmonitored02",
+      providerState: "stopped",
+      status: "UNKNOWN" as const,
+      monthlyCostUsd: "0.00" as const,
+      costEstimateSet: false as const,
+      tags: [],
+      metadata: { awsResourceId: "i-unmonitored02", instanceType: "t3.micro" },
+    };
+
+    setCloudProviderAdapterForTesting({
+      provider: "AWS",
+      async testConnection() {
+        return {
+          verifiedAccountId: ALLOWED_ACCOUNT,
+          verifiedAt: new Date().toISOString(),
+          serviceChecks: [
+            {
+              service: "EC2",
+              region: "ap-south-1",
+              status: "SUCCEEDED",
+              discoveredCount: 2,
+              message: "OK",
+            },
+            {
+              service: "RDS",
+              region: "ap-south-1",
+              status: "SUCCEEDED",
+              discoveredCount: 1,
+              message: "OK",
+            },
+            {
+              service: "S3",
+              region: "ap-south-1",
+              status: "SUCCEEDED",
+              discoveredCount: 1,
+              message: "OK",
+            },
+          ],
+        };
+      },
+      async discoverResources() {
+        return {
+          verifiedAccountId: ALLOWED_ACCOUNT,
+          discoveredAt: new Date().toISOString(),
+          complete: true,
+          partialFailure: false,
+          regionsChecked: ["ap-south-1"],
+          resources: [s3Asset, ec2Asset, rdsAsset, unmonitoredEc2Asset],
+          serviceChecks: [
+            {
+              service: "EC2",
+              region: "ap-south-1",
+              status: "SUCCEEDED",
+              discoveredCount: 2,
+              message: "OK",
+            },
+            {
+              service: "RDS",
+              region: "ap-south-1",
+              status: "SUCCEEDED",
+              discoveredCount: 1,
+              message: "OK",
+            },
+            {
+              service: "S3",
+              region: "ap-south-1",
+              status: "SUCCEEDED",
+              discoveredCount: 1,
+              message: "OK",
+            },
+          ],
+        };
+      },
+      normalizeResource(raw) {
+        return raw as NormalizedCloudResource;
+      },
+      async synchronizeResources(target, existing) {
+        const discovery = await this.discoverResources(target, target.regions);
+        return {
+          discovery,
+          matchedResourceIds: new Map(
+            existing.map((item) => [
+              item.id,
+              discovery.resources.find(
+                (r) => r.externalResourceId === item.externalResourceId,
+              )!,
+            ]),
+          ),
+          newlyDiscovered: [],
+          missingResourceIds: [],
+        };
+      },
+    });
+
+    await owner
+      .post(`/api/v1/cloud/connections/${connId}/verify`)
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ roleArn: ALLOWED_ROLE_ARN });
+
+    const disc = await owner
+      .post(`/api/v1/cloud/connections/${connId}/discover`)
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({});
+
+    const imp = await owner
+      .post(`/api/v1/cloud/connections/${connId}/import`)
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({
+        previewToken: disc.body.data.previewToken,
+        selectedResourceKeys: [
+          s3Asset.discoveryKey,
+          ec2Asset.discoveryKey,
+          rdsAsset.discoveryKey,
+          unmonitoredEc2Asset.discoveryKey,
+        ],
+        environment: "PRODUCTION",
+      });
+    expect(imp.status).toBe(201);
+    const byName = new Map(
+      (imp.body.data.resources as Array<{ id: string; name: string }>).map((r) => [
+        r.name,
+        r.id,
+      ]),
+    );
+    const s3Id = byName.get("infralens-prod-bucket")!;
+    const ec2Id = byName.get("web-ec2-01")!;
+    const rdsId = byName.get("orders-db-01")!;
+    const unmonitoredEc2Id = byName.get("worker-ec2-02")!;
+
+    // Before CloudWatch refresh: EC2/RDS/S3 show NOT_MONITORED + providerState + UNKNOWN recorded status
+    const beforeList = await owner.get("/api/v1/resources");
+    expect(beforeList.status).toBe(200);
+    const s3Before = beforeList.body.data.resources.find(
+      (r: { id: string }) => r.id === s3Id,
+    );
+    expect(s3Before.providerState).toBe("bucket-present");
+    expect(s3Before.status).toBe("UNKNOWN");
+    expect(s3Before.monitoring).toMatchObject({
+      hasSnapshot: false,
+      observedStatus: "UNKNOWN",
+      coverageStatus: "NOT_MONITORED",
+    });
+
+    setAwsClientFactoryForTesting({
+      createStsClient: (_region, creds) =>
+        ({
+          send: vi.fn().mockResolvedValue(
+            creds
+              ? { Account: ALLOWED_ACCOUNT }
+              : {
+                  Credentials: {
+                    AccessKeyId: "ASIAIOSFODNN7EXAMPLE",
+                    SecretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+                    SessionToken: "mock-token",
+                  },
+                },
+          ),
+        }) as never,
+      createEc2Client: vi.fn() as never,
+      createRdsClient: vi.fn() as never,
+      createS3Client: vi.fn() as never,
+      createCloudWatchClient: () =>
+        ({
+          send: vi.fn().mockImplementation(
+            async (cmd: {
+              input: {
+                MetricDataQueries?: Array<{
+                  Id?: string;
+                  MetricStat?: {
+                    Metric?: {
+                      Namespace?: string;
+                      MetricName?: string;
+                      Dimensions?: Array<{ Name?: string; Value?: string }>;
+                    };
+                  };
+                }>;
+              };
+            }) => {
+              const results = (cmd.input.MetricDataQueries ?? []).map((q) => {
+                const metricName = q.MetricStat?.Metric?.MetricName;
+                const dimVal = q.MetricStat?.Metric?.Dimensions?.[0]?.Value;
+                if (dimVal === "i-ec2health01" && metricName === "CPUUtilization") {
+                  return {
+                    Id: q.Id,
+                    Timestamps: [
+                      new Date("2026-12-19T10:00:00Z"),
+                      new Date("2026-12-19T10:05:00Z"),
+                    ],
+                    Values: [92.5, 95.1],
+                  };
+                }
+                if (dimVal === "orders-db-01" && metricName === "CPUUtilization") {
+                  return {
+                    Id: q.Id,
+                    Timestamps: [
+                      new Date("2026-12-19T10:00:00Z"),
+                      new Date("2026-12-19T10:05:00Z"),
+                    ],
+                    Values: [74.0, 78.2],
+                  };
+                }
+                if (
+                  dimVal === "infralens-prod-bucket" &&
+                  metricName === "BucketSizeBytes"
+                ) {
+                  return {
+                    Id: q.Id,
+                    Timestamps: [new Date("2026-12-19T00:00:00Z")],
+                    Values: [2147483648],
+                  };
+                }
+                if (
+                  dimVal === "infralens-prod-bucket" &&
+                  metricName === "NumberOfObjects"
+                ) {
+                  return {
+                    Id: q.Id,
+                    Timestamps: [new Date("2026-12-19T00:00:00Z")],
+                    Values: [420],
+                  };
+                }
+                return { Id: q.Id, Timestamps: [], Values: [] };
+              });
+              return { MetricDataResults: results };
+            },
+          ),
+        }) as never,
+    });
+
+    // Refresh per-resource for S3, EC2, and RDS (leaving worker-ec2-02 unmonitored)
+    expect(
+      (
+        await owner
+          .post(`/api/v1/resources/${s3Id}/metrics/refresh`)
+          .set("Origin", env.CLIENT_URL)
+          .set("X-Requested-With", "XMLHttpRequest")
+          .send({ confirmBillableRequest: true })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await owner
+          .post(`/api/v1/resources/${ec2Id}/metrics/refresh`)
+          .set("Origin", env.CLIENT_URL)
+          .set("X-Requested-With", "XMLHttpRequest")
+          .send({ confirmBillableRequest: true })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await owner
+          .post(`/api/v1/resources/${rdsId}/metrics/refresh`)
+          .set("Origin", env.CLIENT_URL)
+          .set("X-Requested-With", "XMLHttpRequest")
+          .send({ confirmBillableRequest: true })
+      ).status,
+    ).toBe(200);
+
+    // Expire RDS snapshot to test STALE monitoring state cleanly
+    await CloudMetricSnapshotModel.updateOne(
+      { resourceId: rdsId },
+      { $set: { expiresAt: new Date(Date.now() - 60_000) } },
+    );
+
+    // Record manual health override on S3 and EC2 BEFORE sync + simulation
+    const manualPatchS3 = await owner
+      .patch(`/api/v1/resources/${s3Id}`)
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ status: "HEALTHY" });
+    expect(manualPatchS3.status).toBe(200);
+    expect(manualPatchS3.body.data.resource.status).toBe("HEALTHY");
+
+    const manualPatchEc2 = await owner
+      .patch(`/api/v1/resources/${ec2Id}`)
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ status: "WARNING" });
+    expect(manualPatchEc2.status).toBe(200);
+    expect(manualPatchEc2.body.data.resource.status).toBe("WARNING");
+
+    // Re-sync preserves manual recorded health values cleanly
+    const resync = await owner
+      .post(`/api/v1/cloud/connections/${connId}/sync`)
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({});
+    expect(resync.status).toBe(200);
+
+    // Start active simulation on ec2Id: must NOT overwrite CloudWatch observation OR recorded health
+    const simStart = await owner
+      .post("/api/v1/simulations")
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({
+        resourceId: ec2Id,
+        severity: "P1",
+      });
+    expect(simStart.status).toBe(201);
+    expect(simStart.body.data.simulation.status).toBe("ACTIVE");
+
+    // CloudWatch refresh while simulation is ACTIVE must NEVER overwrite simulation or recorded WARNING
+    const refreshDuringSim = await owner
+      .post(`/api/v1/resources/${ec2Id}/metrics/refresh`)
+      .set("Origin", env.CLIENT_URL)
+      .set("X-Requested-With", "XMLHttpRequest")
+      .send({ confirmBillableRequest: true });
+    expect(refreshDuringSim.status).toBe(200);
+
+    const afterList = await owner.get("/api/v1/resources");
+    expect(afterList.status).toBe(200);
+    const listMap = new Map(
+      (afterList.body.data.resources as Array<Record<string, unknown>>).map((r) => [
+        r["id"] as string,
+        r,
+      ]),
+    );
+
+    // S3: manual HEALTHY preserved, capacity-only monitoring stays UNKNOWN (never classified healthy from existence/objects)
+    expect(listMap.get(s3Id)).toMatchObject({
+      status: "HEALTHY",
+      providerState: "bucket-present",
+      monitoring: {
+        hasSnapshot: true,
+        observedStatus: "UNKNOWN",
+        coverageStatus: "CAPACITY_METRICS_ONLY",
+        stale: false,
+      },
+    });
+
+    // EC2 monitored: manual WARNING preserved, simulation active independently, CloudWatch CRITICAL + evidence intact
+    expect(listMap.get(ec2Id)).toMatchObject({
+      status: "WARNING",
+      providerState: "running",
+      monitoring: {
+        hasSnapshot: true,
+        observedStatus: "CRITICAL",
+        lastEvaluatedStatus: "CRITICAL",
+        coverageStatus: "MONITORING_AVAILABLE",
+        stale: false,
+      },
+    });
+
+    // RDS stale: observedStatus becomes STALE, lastEvaluatedStatus remains WARNING
+    expect(listMap.get(rdsId)).toMatchObject({
+      status: "UNKNOWN",
+      providerState: "available",
+      monitoring: {
+        hasSnapshot: true,
+        observedStatus: "STALE",
+        lastEvaluatedStatus: "WARNING",
+        coverageStatus: "MONITORING_AVAILABLE",
+        stale: true,
+      },
+    });
+
+    // Worker EC2 unmonitored: hasSnapshot false, coverageStatus NOT_MONITORED
+    expect(listMap.get(unmonitoredEc2Id)).toMatchObject({
+      status: "UNKNOWN",
+      providerState: "stopped",
+      monitoring: {
+        hasSnapshot: false,
+        observedStatus: "UNKNOWN",
+        coverageStatus: "NOT_MONITORED",
+      },
+    });
+
+    // Single resource GET also carries monitoring evidence & active simulation remains untouched
+    const ec2Detail = await owner.get(`/api/v1/resources/${ec2Id}`);
+    expect(ec2Detail.status).toBe(200);
+    expect(ec2Detail.body.data.resource.monitoring.evaluations[0]).toMatchObject({
+      metric: "CPUUtilization",
+      severity: "CRITICAL",
+      threshold: 90,
+    });
+    const activeSim = await owner.get("/api/v1/simulations/active");
+    expect(activeSim.status).toBe(200);
+    expect(activeSim.body.data.simulation.status).toBe("ACTIVE");
+    expect(activeSim.body.data.simulation.targetResourceId).toBe(ec2Id);
   });
 });

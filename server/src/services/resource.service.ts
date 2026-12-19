@@ -8,18 +8,24 @@ import {
 } from "@infralens/shared";
 import mongoose from "mongoose";
 import { AppError } from "../errors/AppError.js";
+import {
+  CloudMetricSnapshotModel,
+  type ICloudMetricSnapshot,
+} from "../models/cloudMetricSnapshot.model.js";
 import { DependencyModel } from "../models/dependency.model.js";
 import { IncidentModel } from "../models/incident.model.js";
 import {
   ResourceModel,
   type IResource,
   type ResourceDto,
+  type ResourceMonitoringSummaryDto,
 } from "../models/resource.model.js";
 import {
   buildOwnedResourceFilter,
   buildOwnedScopeFilter,
 } from "../utils/authorization.js";
 import { withOwnerLock } from "../utils/ownerLock.js";
+import { getLatestCachedOwnerCostSummary } from "./cloudCost.service.js";
 
 export interface PaginationMeta {
   page: number;
@@ -35,15 +41,46 @@ export interface ResourceListResult {
   pagination: PaginationMeta;
 }
 
+export interface CachedAwsCostSummaryDto {
+  available: boolean;
+  connectionId?: string;
+  connectionName?: string;
+  maskedAccountId?: string;
+  currency?: string | null;
+  multiCurrencyDetected?: boolean;
+  currentMonthToDateAmount?: string | null;
+  estimated?: boolean;
+  fetchedAt?: string;
+  stale?: boolean;
+}
+
+export interface ResourceMonitoringCoverageStats {
+  supportedResources: number;
+  monitoredResources: number;
+  healthVerifiedResources: number;
+  capacityOnlyResources: number;
+  insufficientSignalResources: number;
+  staleSnapshotResources: number;
+  unmonitoredResources: number;
+  coveragePercentage: number;
+}
+
 export interface ResourceStatsResult {
   totalResources: number;
   healthyResources: number;
   warningResources: number;
   criticalResources: number;
   unknownResources: number;
+  observedHealthResources: number;
+  healthCoveragePercentage: number;
   healthPercentage: number;
+  monitoringCoverage: ResourceMonitoringCoverageStats;
   monthlyCostUsd: string;
   annualCostUsd: string;
+  costEstimatedResources: number;
+  unsetCostResources: number;
+  costCoveragePercentage: number;
+  cachedAwsCostSummary: CachedAwsCostSummaryDto;
   byProvider: Record<string, number>;
   byEnvironment: Record<string, number>;
   byType: Record<string, number>;
@@ -63,6 +100,7 @@ interface SummaryBucket {
   criticalResources: number;
   unknownResources: number;
   totalMonthlyCostCents: number;
+  costEstimatedResources: number;
 }
 
 interface StatsFacetResult {
@@ -111,7 +149,97 @@ function toDistributionMap(buckets: GroupBucket[]): Record<string, number> {
   return result;
 }
 
-export function toResourceDto(doc: ResourceRecord): ResourceDto {
+const CLOUD_MONITORED_AWS_TYPES = new Set(["EC2", "RDS", "S3"]);
+
+function isAwsCloudMonitoringCandidate(
+  doc: Pick<IResource, "source" | "provider" | "type">,
+): boolean {
+  return (
+    (doc.source ?? "MANUAL") === "CLOUD_IMPORT" &&
+    doc.provider === "AWS" &&
+    CLOUD_MONITORED_AWS_TYPES.has(doc.type)
+  );
+}
+
+function toResourceMonitoringSummary(
+  doc: IResource,
+  snapshot?: ICloudMetricSnapshot,
+  now: Date = new Date(),
+): ResourceMonitoringSummaryDto | undefined {
+  if (snapshot) {
+    const stale = snapshot.expiresAt.getTime() <= now.getTime();
+    return {
+      hasSnapshot: true,
+      observedStatus: stale ? "STALE" : snapshot.status,
+      lastEvaluatedStatus: snapshot.status,
+      coverageStatus: snapshot.coverageStatus,
+      stale,
+      partialData: snapshot.partialData,
+      ...(snapshot.observedAt ? { observedAt: snapshot.observedAt.toISOString() } : {}),
+      fetchedAt: snapshot.fetchedAt.toISOString(),
+      expiresAt: snapshot.expiresAt.toISOString(),
+      ...(snapshot.s3StorageClassCoverageNote
+        ? { s3StorageClassCoverageNote: snapshot.s3StorageClassCoverageNote }
+        : {}),
+      evaluations: snapshot.evaluations.map((e) => ({ ...e })),
+      metricsSummary: snapshot.metrics.map((m) => ({
+        id: m.id,
+        label: m.label,
+        latestValue: m.latestValue,
+        unit: m.unit,
+        hasData: m.hasData,
+        stat: m.stat,
+        ...(m.latestTimestamp ? { latestTimestamp: m.latestTimestamp } : {}),
+      })),
+    };
+  }
+
+  if (isAwsCloudMonitoringCandidate(doc)) {
+    return {
+      hasSnapshot: false,
+      observedStatus: "UNKNOWN",
+      coverageStatus: "NOT_MONITORED",
+      stale: false,
+      partialData: false,
+      evaluations: [],
+      metricsSummary: [],
+    };
+  }
+
+  return undefined;
+}
+
+async function loadMonitoringSnapshotMap(
+  ownerId: string,
+  docs: readonly ResourceRecord[],
+): Promise<Map<string, ICloudMetricSnapshot>> {
+  const candidateIds = docs
+    .filter((doc) => isAwsCloudMonitoringCandidate(doc))
+    .map((doc) => doc._id);
+
+  const map = new Map<string, ICloudMetricSnapshot>();
+  if (candidateIds.length === 0) {
+    return map;
+  }
+
+  const snapshots = await CloudMetricSnapshotModel.find({
+    ownerId: new mongoose.Types.ObjectId(ownerId),
+    resourceId: { $in: candidateIds },
+  }).lean();
+
+  for (const snap of snapshots) {
+    map.set(snap.resourceId.toString(), snap);
+  }
+  return map;
+}
+
+export function toResourceDto(
+  doc: ResourceRecord,
+  snapshot?: ICloudMetricSnapshot,
+  now: Date = new Date(),
+): ResourceDto {
+  const monitoring = toResourceMonitoringSummary(doc, snapshot, now);
+
   return {
     id: doc._id.toString(),
     name: doc.name,
@@ -137,6 +265,7 @@ export function toResourceDto(doc: ResourceRecord): ResourceDto {
     ...(doc.lastSyncedAt !== undefined && {
       lastSyncedAt: doc.lastSyncedAt.toISOString(),
     }),
+    ...(monitoring !== undefined && { monitoring }),
     ...(doc.description !== undefined && { description: doc.description }),
     tags: doc.tags ?? [],
     metadata: doc.metadata ?? {},
@@ -257,10 +386,14 @@ export async function listResources(
     ResourceModel.countDocuments(filter),
   ]);
 
+  const now = new Date();
+  const snapshotsByResourceId = await loadMonitoringSnapshotMap(ownerId, docs);
   const totalPages = total === 0 ? 0 : Math.ceil(total / query.limit);
 
   return {
-    resources: docs.map(toResourceDto),
+    resources: docs.map((doc) =>
+      toResourceDto(doc, snapshotsByResourceId.get(doc._id.toString()), now),
+    ),
     pagination: {
       page: query.page,
       limit: query.limit,
@@ -283,7 +416,8 @@ export async function getResourceById(
     throw new AppError("Infrastructure resource not found", 404, "RESOURCE_NOT_FOUND");
   }
 
-  return toResourceDto(doc);
+  const snapshotMap = await loadMonitoringSnapshotMap(filter.ownerId, [doc]);
+  return toResourceDto(doc, snapshotMap.get(doc._id.toString()));
 }
 
 async function assertResourceHasNoDependencies(
@@ -419,7 +553,8 @@ export async function updateResource(
       throw new AppError("Infrastructure resource not found", 404, "RESOURCE_NOT_FOUND");
     }
 
-    return toResourceDto(updated);
+    const snapshotMap = await loadMonitoringSnapshotMap(filter.ownerId, [updated]);
+    return toResourceDto(updated, snapshotMap.get(updated._id.toString()));
   };
 
   if (input.environment !== undefined) {
@@ -463,6 +598,11 @@ export async function deleteResource(ownerId: string, resourceId: string): Promi
     if (!deleted) {
       throw new AppError("Infrastructure resource not found", 404, "RESOURCE_NOT_FOUND");
     }
+
+    await CloudMetricSnapshotModel.deleteMany({
+      ownerId: deleted.ownerId,
+      resourceId: deleted._id,
+    });
   });
 }
 
@@ -499,6 +639,9 @@ export async function getResourceStats(ownerId: string): Promise<ResourceStatsRe
                 $sum: { $cond: [{ $eq: ["$status", "UNKNOWN"] }, 1, 0] },
               },
               totalMonthlyCostCents: { $sum: "$monthlyCostCents" },
+              costEstimatedResources: {
+                $sum: { $cond: [{ $ne: ["$costEstimateSet", false] }, 1, 0] },
+              },
             },
           },
         ],
@@ -515,12 +658,85 @@ export async function getResourceStats(ownerId: string): Promise<ResourceStatsRe
   const warningResources = summary?.warningResources ?? 0;
   const criticalResources = summary?.criticalResources ?? 0;
   const unknownResources = summary?.unknownResources ?? 0;
+  const observedHealthResources = healthyResources + warningResources + criticalResources;
   const totalMonthlyCostCents = summary?.totalMonthlyCostCents ?? 0;
+  const costEstimatedResources = summary?.costEstimatedResources ?? 0;
+  const unsetCostResources = Math.max(0, totalResources - costEstimatedResources);
 
   const healthPercentage =
     totalResources === 0
       ? 0
       : Math.round((healthyResources / totalResources) * 10000) / 100;
+
+  const healthCoveragePercentage =
+    totalResources === 0
+      ? 0
+      : Math.round((observedHealthResources / totalResources) * 10000) / 100;
+
+  const costCoveragePercentage =
+    totalResources === 0
+      ? 0
+      : Math.round((costEstimatedResources / totalResources) * 10000) / 100;
+
+  const [cachedAwsCostSummary, supportedCloudResources] = await Promise.all([
+    getLatestCachedOwnerCostSummary(ownerId),
+    ResourceModel.find({
+      ownerId: ownerObjectId,
+      source: "CLOUD_IMPORT",
+      provider: "AWS",
+      type: { $in: ["EC2", "RDS", "S3"] },
+    })
+      .select("_id")
+      .lean(),
+  ]);
+
+  const supportedIds = new Set(supportedCloudResources.map((r) => r._id.toString()));
+  let monitoredResources = 0;
+  let healthVerifiedResources = 0;
+  let capacityOnlyResources = 0;
+  let insufficientSignalResources = 0;
+  let staleSnapshotResources = 0;
+
+  if (supportedIds.size > 0) {
+    const snapshots = await CloudMetricSnapshotModel.find({
+      ownerId: ownerObjectId,
+      resourceId: { $in: supportedCloudResources.map((r) => r._id) },
+    })
+      .select("resourceId coverageStatus expiresAt")
+      .lean();
+
+    const nowMs = Date.now();
+    for (const snap of snapshots) {
+      if (!supportedIds.has(snap.resourceId.toString())) {
+        continue;
+      }
+      monitoredResources += 1;
+      const isStale = snap.expiresAt.getTime() <= nowMs;
+      if (isStale) {
+        staleSnapshotResources += 1;
+      } else if (snap.coverageStatus === "MONITORING_AVAILABLE") {
+        healthVerifiedResources += 1;
+      } else if (snap.coverageStatus === "CAPACITY_METRICS_ONLY") {
+        capacityOnlyResources += 1;
+      } else {
+        insufficientSignalResources += 1;
+      }
+    }
+  }
+
+  const monitoringCoverage: ResourceMonitoringCoverageStats = {
+    supportedResources: supportedIds.size,
+    monitoredResources,
+    healthVerifiedResources,
+    capacityOnlyResources,
+    insufficientSignalResources,
+    staleSnapshotResources,
+    unmonitoredResources: Math.max(0, supportedIds.size - monitoredResources),
+    coveragePercentage:
+      supportedIds.size === 0
+        ? 0
+        : Math.round((monitoredResources / supportedIds.size) * 10000) / 100,
+  };
 
   return {
     totalResources,
@@ -528,9 +744,16 @@ export async function getResourceStats(ownerId: string): Promise<ResourceStatsRe
     warningResources,
     criticalResources,
     unknownResources,
+    observedHealthResources,
+    healthCoveragePercentage,
     healthPercentage,
+    monitoringCoverage,
     monthlyCostUsd: formatCentsToUsd(totalMonthlyCostCents),
     annualCostUsd: formatCentsToUsd(totalMonthlyCostCents * 12),
+    costEstimatedResources,
+    unsetCostResources,
+    costCoveragePercentage,
+    cachedAwsCostSummary,
     byProvider: toDistributionMap(facet?.byProvider ?? []),
     byEnvironment: toDistributionMap(facet?.byEnvironment ?? []),
     byType: toDistributionMap(facet?.byType ?? []),

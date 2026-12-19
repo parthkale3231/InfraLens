@@ -6,10 +6,14 @@ import type {
   CloudDiscoveryResultDto,
   CloudImportResultDto,
   CloudIntegrationPublicConfig,
+  CloudMonitoringQueryParams,
   CloudSyncResultDto,
+  ConnectionCostsResponseDto,
+  ConnectionMonitoringResponseDto,
   CreateCloudConnectionPayload,
   DiscoverCloudResourcesPayload,
   ImportCloudResourcesPayload,
+  SingleResourceMetricsResponseDto,
   UpdateCloudConnectionPayload,
   VerifyCloudConnectionPayload,
 } from "../types/cloud.ts";
@@ -123,4 +127,82 @@ export function disconnectCloudConnection(connectionId: string): Promise<{
   }>(`/cloud/connections/${connectionId}/disconnect`, {
     method: "POST",
   });
+}
+
+export function getConnectionCosts(
+  connectionId: string,
+  signal?: AbortSignal,
+): Promise<ConnectionCostsResponseDto> {
+  return apiRequest<ConnectionCostsResponseDto>(
+    `/cloud/connections/${connectionId}/costs`,
+    { signal },
+  );
+}
+
+export function refreshConnectionCosts(
+  connectionId: string,
+): Promise<ConnectionCostsResponseDto> {
+  return apiRequest<ConnectionCostsResponseDto>(
+    `/cloud/connections/${connectionId}/costs/refresh`,
+    {
+      method: "POST",
+      body: { confirmBillableRequest: true },
+    },
+  );
+}
+
+export function getConnectionMonitoring(
+  connectionId: string,
+  params: CloudMonitoringQueryParams = {},
+  signal?: AbortSignal,
+): Promise<ConnectionMonitoringResponseDto> {
+  const sp = new URLSearchParams();
+  if (params.region) sp.set("region", params.region);
+  if (params.type) sp.set("type", params.type);
+  if (params.status) sp.set("status", params.status);
+  if (params.search?.trim()) sp.set("search", params.search.trim());
+  const qs = sp.toString();
+
+  return apiRequest<ConnectionMonitoringResponseDto>(
+    `/cloud/connections/${connectionId}/monitoring${qs ? `?${qs}` : ""}`,
+    { signal },
+  );
+}
+
+export function refreshConnectionMonitoring(
+  connectionId: string,
+  regions?: string[],
+): Promise<ConnectionMonitoringResponseDto> {
+  return apiRequest<ConnectionMonitoringResponseDto>(
+    `/cloud/connections/${connectionId}/monitoring/refresh`,
+    {
+      method: "POST",
+      body: {
+        confirmBillableRequest: true,
+        ...(regions && regions.length > 0 ? { regions } : {}),
+      },
+    },
+  );
+}
+
+export function getResourceMetrics(
+  resourceId: string,
+  signal?: AbortSignal,
+): Promise<SingleResourceMetricsResponseDto> {
+  return apiRequest<SingleResourceMetricsResponseDto>(
+    `/resources/${resourceId}/metrics`,
+    { signal },
+  );
+}
+
+export function refreshResourceMetrics(
+  resourceId: string,
+): Promise<SingleResourceMetricsResponseDto> {
+  return apiRequest<SingleResourceMetricsResponseDto>(
+    `/resources/${resourceId}/metrics/refresh`,
+    {
+      method: "POST",
+      body: { confirmBillableRequest: true },
+    },
+  );
 }

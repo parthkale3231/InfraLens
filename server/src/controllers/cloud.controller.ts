@@ -1,14 +1,19 @@
 import {
   cloudConnectionIdSchema,
+  cloudMonitoringQuerySchema,
   createCloudConnectionSchema,
   discoverCloudResourcesSchema,
   importCloudResourcesSchema,
+  refreshCloudCostsSchema,
+  refreshCloudMonitoringSchema,
   updateCloudConnectionSchema,
   verifyCloudConnectionSchema,
 } from "@infralens/shared";
 import type { Request, Response } from "express";
 import { AppError } from "../errors/AppError.js";
 import * as cloudConnectionService from "../services/cloudConnection.service.js";
+import * as cloudCostService from "../services/cloudCost.service.js";
+import * as cloudMonitoringService from "../services/cloudMonitoring.service.js";
 import * as cloudSyncService from "../services/cloudSync.service.js";
 import { sendSuccess } from "../utils/apiResponse.js";
 import { getAuthenticatedUserId } from "../utils/authorization.js";
@@ -127,4 +132,57 @@ export async function disconnectConnection(req: Request, res: Response): Promise
   const result = await cloudSyncService.disconnectCloudConnection(ownerId, connectionId);
 
   sendSuccess(res, "Cloud connection disconnected", result, 200);
+}
+
+export async function getConnectionCosts(req: Request, res: Response): Promise<void> {
+  const ownerId = getAuthenticatedUserId(req);
+  const connectionId = parseConnectionIdParam(req.params["id"]);
+  const result = await cloudCostService.getConnectionCostAnalytics(ownerId, connectionId);
+
+  sendSuccess(res, "Cached AWS cost analytics retrieved", result, 200);
+}
+
+export async function refreshConnectionCosts(req: Request, res: Response): Promise<void> {
+  const ownerId = getAuthenticatedUserId(req);
+  const connectionId = parseConnectionIdParam(req.params["id"]);
+  const input = refreshCloudCostsSchema.parse(req.body);
+  const result = await cloudCostService.refreshConnectionCostAnalytics(
+    ownerId,
+    connectionId,
+    input,
+  );
+
+  sendSuccess(res, "AWS cost analytics refreshed", result, 200);
+}
+
+export async function getConnectionMonitoring(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  const ownerId = getAuthenticatedUserId(req);
+  const connectionId = parseConnectionIdParam(req.params["id"]);
+  const query = cloudMonitoringQuerySchema.parse(req.query);
+  const result = await cloudMonitoringService.getConnectionMonitoringOverview(
+    ownerId,
+    connectionId,
+    query,
+  );
+
+  sendSuccess(res, "Cached AWS monitoring metrics retrieved", result, 200);
+}
+
+export async function refreshConnectionMonitoring(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  const ownerId = getAuthenticatedUserId(req);
+  const connectionId = parseConnectionIdParam(req.params["id"]);
+  const input = refreshCloudMonitoringSchema.parse(req.body);
+  const result = await cloudMonitoringService.refreshConnectionMonitoring(
+    ownerId,
+    connectionId,
+    input,
+  );
+
+  sendSuccess(res, "AWS CloudWatch monitoring metrics refreshed", result, 200);
 }
