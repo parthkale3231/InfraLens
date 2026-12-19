@@ -14,6 +14,8 @@ export default defineConfig({
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
+    // Bound concurrent jsdom/Vite workers to prevent lazy-route cold-transform timeouts under heavy CPU load.
+    maxWorkers: 2,
     testTimeout: 15000,
     clearMocks: true,
     restoreMocks: true,

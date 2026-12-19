@@ -1,7 +1,9 @@
 import type {
+  CloudConnectionStatus,
   IncidentSeverity,
   IncidentStatus,
   ResourceStatus,
+  ResourceSyncStatus,
   SimulationOverlayState,
   SimulationStatus,
 } from "@infralens/shared";
@@ -11,8 +13,10 @@ import {
   AlertTriangle,
   CheckCircle2,
   CircleDashed,
+  Clock,
   Flame,
   HelpCircle,
+  Link2Off,
   RotateCcw,
   ShieldCheck,
   Zap,
@@ -25,7 +29,9 @@ export type KnownStatusValue =
   | IncidentStatus
   | SimulationStatus
   | IncidentSeverity
-  | SimulationOverlayState;
+  | SimulationOverlayState
+  | CloudConnectionStatus
+  | ResourceSyncStatus;
 
 interface StatusDescriptor {
   label: string;
@@ -132,6 +138,38 @@ const STATUS_DESCRIPTOR_MAP: Readonly<Record<KnownStatusValue, StatusDescriptor>
     label: "Unaffected",
     variant: "neutral",
     icon: CircleDashed,
+  },
+
+  // Cloud connection and resource sync states
+  PENDING: {
+    label: "Pending Setup",
+    variant: "neutral",
+    icon: Clock,
+  },
+  CONNECTED: {
+    label: "Connected",
+    variant: "success",
+    icon: CheckCircle2,
+  },
+  ERROR: {
+    label: "Error",
+    variant: "danger",
+    icon: AlertOctagon,
+  },
+  DISCONNECTED: {
+    label: "Disconnected",
+    variant: "neutral",
+    icon: Link2Off,
+  },
+  SYNCED: {
+    label: "Synced",
+    variant: "success",
+    icon: CheckCircle2,
+  },
+  STALE: {
+    label: "Stale",
+    variant: "warning",
+    icon: AlertTriangle,
   },
 };
 

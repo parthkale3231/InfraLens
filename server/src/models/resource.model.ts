@@ -2,15 +2,24 @@ import {
   MAX_MONTHLY_COST_CENTS,
   RESOURCE_ENVIRONMENTS,
   RESOURCE_PROVIDERS,
+  RESOURCE_SOURCES,
   RESOURCE_STATUSES,
+  RESOURCE_SYNC_STATUSES,
   RESOURCE_TYPES,
+  type CloudMonitoringStatus,
   type ResourceEnvironment,
   type ResourceMetadataValue,
   type ResourceProvider,
+  type ResourceSource,
   type ResourceStatus,
+  type ResourceSyncStatus,
   type ResourceType,
 } from "@infralens/shared";
 import mongoose, { type HydratedDocument, type Model } from "mongoose";
+import type {
+  IMonitoringHealthEvaluation,
+  MonitoringCoverageStatus,
+} from "./cloudMetricSnapshot.model.js";
 
 export interface IResource {
   ownerId: mongoose.Types.ObjectId;
@@ -23,6 +32,16 @@ export interface IResource {
   status: ResourceStatus;
   description?: string;
   monthlyCostCents: number;
+  costEstimateSet?: boolean;
+  source: ResourceSource;
+  cloudConnectionId?: mongoose.Types.ObjectId;
+  cloudAccountId?: string;
+  cloudScope?: string;
+  externalResourceId?: string;
+  externalResourceArn?: string;
+  providerState?: string;
+  syncStatus?: ResourceSyncStatus;
+  lastSyncedAt?: Date;
   tags: string[];
   metadata: Record<string, ResourceMetadataValue>;
   createdAt: Date;
@@ -30,6 +49,31 @@ export interface IResource {
 }
 
 export type ResourceDocument = HydratedDocument<IResource>;
+
+export interface ResourceMonitoringMetricSummaryDto {
+  id: string;
+  label: string;
+  latestValue: number | null;
+  unit: string;
+  hasData: boolean;
+  stat: string;
+  latestTimestamp?: string;
+}
+
+export interface ResourceMonitoringSummaryDto {
+  hasSnapshot: boolean;
+  observedStatus: CloudMonitoringStatus;
+  lastEvaluatedStatus?: CloudMonitoringStatus;
+  coverageStatus: MonitoringCoverageStatus | "NOT_MONITORED";
+  stale: boolean;
+  partialData: boolean;
+  observedAt?: string;
+  fetchedAt?: string;
+  expiresAt?: string;
+  s3StorageClassCoverageNote?: string;
+  evaluations: IMonitoringHealthEvaluation[];
+  metricsSummary: ResourceMonitoringMetricSummaryDto[];
+}
 
 export interface ResourceDto {
   id: string;
@@ -40,6 +84,15 @@ export interface ResourceDto {
   region: string;
   status: ResourceStatus;
   monthlyCostUsd: string;
+  costEstimateSet?: boolean;
+  source: ResourceSource;
+  cloudConnectionId?: string;
+  externalResourceId?: string;
+  externalResourceArn?: string;
+  providerState?: string;
+  syncStatus?: ResourceSyncStatus;
+  lastSyncedAt?: string;
+  monitoring?: ResourceMonitoringSummaryDto;
   description?: string;
   tags: string[];
   metadata: Record<string, ResourceMetadataValue>;
@@ -120,6 +173,56 @@ const resourceSchema = new mongoose.Schema<IResource>(
         message: "monthlyCostCents must be an integer",
       },
     },
+    costEstimateSet: {
+      type: Boolean,
+      default: undefined,
+    },
+    source: {
+      type: String,
+      enum: RESOURCE_SOURCES,
+      required: true,
+      default: "MANUAL",
+      immutable: true,
+    },
+    cloudConnectionId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "CloudConnection",
+      default: undefined,
+    },
+    cloudAccountId: {
+      type: String,
+      trim: true,
+      default: undefined,
+    },
+    cloudScope: {
+      type: String,
+      trim: true,
+      default: undefined,
+    },
+    externalResourceId: {
+      type: String,
+      trim: true,
+      default: undefined,
+    },
+    externalResourceArn: {
+      type: String,
+      trim: true,
+      default: undefined,
+    },
+    providerState: {
+      type: String,
+      trim: true,
+      default: undefined,
+    },
+    syncStatus: {
+      type: String,
+      enum: RESOURCE_SYNC_STATUSES,
+      default: undefined,
+    },
+    lastSyncedAt: {
+      type: Date,
+      default: undefined,
+    },
     tags: {
       type: [String],
       default: [],
@@ -145,9 +248,37 @@ const resourceSchema = new mongoose.Schema<IResource>(
   },
 );
 
-// Enforces case-insensitive unique resource names per owner & environment,
-// and serves ownerId / ownerId + environment prefix queries.
-resourceSchema.index({ ownerId: 1, environment: 1, normalizedName: 1 }, { unique: true });
+// Enforces case-insensitive unique manual resource names per owner & environment
+// without colliding with cloud-imported resources (which use stable cloud identity).
+resourceSchema.index(
+  { ownerId: 1, environment: 1, normalizedName: 1 },
+  {
+    name: "resource_manual_unique_name",
+    unique: true,
+    partialFilterExpression: { source: "MANUAL" },
+  },
+);
+
+// Enforces unique cloud identity per owner, provider, cloud account, scope (region/global),
+// resource type, and stable provider resource identifier.
+resourceSchema.index(
+  {
+    ownerId: 1,
+    provider: 1,
+    cloudAccountId: 1,
+    cloudScope: 1,
+    type: 1,
+    externalResourceId: 1,
+  },
+  {
+    name: "resource_cloud_import_unique_identity",
+    unique: true,
+    partialFilterExpression: { source: "CLOUD_IMPORT" },
+  },
+);
+
+resourceSchema.index({ ownerId: 1, cloudConnectionId: 1 });
+resourceSchema.index({ ownerId: 1, source: 1 });
 
 // Supports default paginated inventory listing sorted by newest first.
 resourceSchema.index({ ownerId: 1, createdAt: -1, _id: -1 });

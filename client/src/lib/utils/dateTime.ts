@@ -23,6 +23,64 @@ export function parseValidDate(value: DateTimeInput): Date | null {
 }
 
 /**
+ * Formats a YYYY-MM-DD calendar date or ISO timestamp as a concise UTC short date
+ * such as "15 Dec" without timezone rollover issues.
+ */
+export function formatUtcShortDate(value: DateTimeInput, fallback = "—"): string {
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
+    const parsed = parseValidDate(`${value.trim()}T00:00:00Z`);
+    if (parsed) {
+      return new Intl.DateTimeFormat("en-GB", {
+        day: "numeric",
+        month: "short",
+        timeZone: "UTC",
+      }).format(parsed);
+    }
+  }
+  const parsed = parseValidDate(value);
+  if (!parsed) {
+    return fallback;
+  }
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  }).format(parsed);
+}
+
+/**
+ * Formats a chart axis label for CloudWatch timestamps: uses UTC dates ("15 Dec")
+ * for daily/multi-day series so repeated midnight UTC timestamps do not duplicate,
+ * and local HH:mm for intra-day 5-minute intervals.
+ */
+export function formatMonitoringChartAxisLabel(
+  timestamp: string,
+  options: { daily?: boolean; multiDay?: boolean } = {},
+): string {
+  const parsed = parseValidDate(timestamp);
+  if (!parsed) {
+    return timestamp.slice(0, 10);
+  }
+  if (options.daily) {
+    return formatUtcShortDate(parsed);
+  }
+  if (options.multiDay) {
+    return new Intl.DateTimeFormat("en-GB", {
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(parsed);
+  }
+  return new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(parsed);
+}
+
+/**
  * Formats a date/timestamp in the user's browser timezone (unless overridden)
  * as a concise console timestamp, e.g. `17 Dec 2026, 9:18 PM`.
  */

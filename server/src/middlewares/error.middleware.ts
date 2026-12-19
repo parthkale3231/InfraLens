@@ -72,9 +72,11 @@ function sanitizeLogString(value: string): string {
     .replace(/mongodb(?:\+srv)?:\/\/\S+/gi, "[REDACTED_MONGODB_URI]")
     .replace(/[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:[^/\s@]+@\S+/gi, "[REDACTED_URI]")
     .replace(
-      /\b(password|token|secret|authorization|api[_-]?key)\s*([:=])\s*\S+/gi,
+      /\b(password|token|secret|authorization|api[_-]?key|access[_-]?key[_-]?id|secret[_-]?access[_-]?key|session[_-]?token|x-amz-security-token)\s*([:=])\s*\S+/gi,
       "$1$2[REDACTED]",
-    );
+    )
+    .replace(/AWS4-HMAC-SHA256\s+[^\s"']+/gi, "[REDACTED_AWS_SIGV4]")
+    .replace(/\b(AKIA|ASIA)[0-9A-Z]{16}\b/g, "[REDACTED_AWS_KEY_ID]");
 }
 
 const CLIENT_HTTP_ERROR_MAP = new Map<number, { code: string; defaultMessage: string }>([

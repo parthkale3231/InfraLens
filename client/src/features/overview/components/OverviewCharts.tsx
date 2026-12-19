@@ -226,6 +226,16 @@ export function OverviewCharts({
             </li>
           ))}
         </ul>
+        {resourceStats &&
+        resourceStats.totalResources > 0 &&
+        resourceStats.healthyResources +
+          resourceStats.warningResources +
+          resourceStats.criticalResources ===
+          0 ? (
+          <p className="mt-2 text-center text-[11px] text-foreground-secondary">
+            No health observations available
+          </p>
+        ) : null}
       </ChartCard>
 
       <ChartCard

@@ -2,15 +2,27 @@ import {
   RESOURCE_ENVIRONMENTS,
   RESOURCE_PROVIDERS,
   RESOURCE_SORT_FIELDS,
+  RESOURCE_SOURCES,
   RESOURCE_STATUSES,
   RESOURCE_TYPES,
   type ResourceEnvironment,
   type ResourceProvider,
   type ResourceSortField,
+  type ResourceSource,
   type ResourceStatus,
   type ResourceType,
 } from "@infralens/shared";
-import { Edit3, Eye, Network, Plus, Radar, Server, Trash2, Zap } from "lucide-react";
+import {
+  AlertTriangle,
+  Edit3,
+  Eye,
+  Network,
+  Plus,
+  Radar,
+  Server,
+  Trash2,
+  Zap,
+} from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { CurrencyDisplay } from "@/components/common/CurrencyDisplay.tsx";
@@ -24,6 +36,7 @@ import { RelativeTime } from "@/components/common/RelativeTime.tsx";
 import { ResourceTypeIcon } from "@/components/common/ResourceTypeIcon.tsx";
 import { SearchInput } from "@/components/common/SearchInput.tsx";
 import { EmptyState } from "@/components/feedback/EmptyState.tsx";
+import { Badge } from "@/components/ui/Badge.tsx";
 import { Button } from "@/components/ui/Button.tsx";
 import { IconButton } from "@/components/ui/IconButton.tsx";
 import { Select } from "@/components/ui/Select.tsx";
@@ -35,11 +48,17 @@ import { getFriendlyErrorMessage } from "@/lib/api/errorMessages.ts";
 import {
   formatEnvironmentLabel,
   formatProviderLabel,
+  formatResourceSourceLabel,
   formatResourceStatusLabel,
   formatResourceTypeLabel,
 } from "@/lib/utils/formatters.ts";
 import { DeleteResourceDialog } from "./components/DeleteResourceDialog.tsx";
 import { ResourceFormDrawer } from "./components/ResourceFormDrawer.tsx";
+import {
+  ObservedHealthBadge,
+  ProviderStateBadge,
+  ResourceHealthPopover,
+} from "./components/ResourceHealthIndicators.tsx";
 import { useResourcesListQuery, useResourceStatsQuery } from "./hooks/useResources.ts";
 import type { ResourceDto, ResourceQueryParams } from "./types/resource.ts";
 
@@ -82,6 +101,7 @@ export function ResourcesPage() {
       RESOURCE_ENVIRONMENTS,
     );
     const status = parseEnumParam(searchParams.get("status"), RESOURCE_STATUSES);
+    const source = parseEnumParam(searchParams.get("source"), RESOURCE_SOURCES);
     const sortBy =
       parseEnumParam(searchParams.get("sortBy"), RESOURCE_SORT_FIELDS) ?? "createdAt";
     const sortOrder = searchParams.get("sortOrder") === "asc" ? "asc" : "desc";
@@ -95,6 +115,7 @@ export function ResourcesPage() {
       ...(type ? { type } : {}),
       ...(environment ? { environment } : {}),
       ...(status ? { status } : {}),
+      ...(source ? { source } : {}),
       sortBy,
       sortOrder,
     };
@@ -146,7 +167,8 @@ export function ResourcesPage() {
     queryParams.provider ||
     queryParams.type ||
     queryParams.environment ||
-    queryParams.status,
+    queryParams.status ||
+    queryParams.source,
   );
 
   const columns = useMemo<readonly DataTableColumn<ResourceDto>[]>(
@@ -168,7 +190,25 @@ export function ResourcesPage() {
             </Link>
             <p className="mt-0.5 text-[11px] text-foreground-secondary">
               {formatResourceTypeLabel(resource.type)} · {resource.region}
+              {resource.externalResourceId ? ` · ${resource.externalResourceId}` : ""}
             </p>
+            <div className="mt-1 flex flex-wrap items-center gap-1">
+              <Badge
+                variant={resource.source === "CLOUD_IMPORT" ? "primary" : "neutral"}
+                className="text-[10px]"
+              >
+                {formatResourceSourceLabel(resource.source ?? "MANUAL")}
+              </Badge>
+              {resource.providerState ? (
+                <ProviderStateBadge
+                  providerState={resource.providerState}
+                  resourceType={resource.type}
+                />
+              ) : null}
+              {resource.syncStatus && resource.syncStatus !== "SYNCED" ? (
+                <StatusBadge status={resource.syncStatus} />
+              ) : null}
+            </div>
           </div>
         ),
       },
@@ -189,11 +229,32 @@ export function ResourcesPage() {
         sortKey: "status",
         cell: (resource) => {
           const simOverlay = overlayByResourceId.get(resource.id);
+          const isAwsCloud =
+            resource.source === "CLOUD_IMPORT" &&
+            resource.provider === "AWS" &&
+            (resource.type === "EC2" ||
+              resource.type === "RDS" ||
+              resource.type === "S3");
           return (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <StatusBadge status={resource.status} />
-              {simOverlay && simOverlay.simulationState !== "UNAFFECTED" ? (
-                <StatusBadge status={simOverlay.simulationState} />
+            <div className="flex flex-col items-start gap-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <StatusBadge status={resource.status} />
+                {simOverlay && simOverlay.simulationState !== "UNAFFECTED" ? (
+                  <StatusBadge status={simOverlay.simulationState} />
+                ) : null}
+                <ResourceHealthPopover
+                  resource={resource}
+                  simulationState={simOverlay?.simulationState}
+                />
+              </div>
+              {isAwsCloud ? (
+                <div className="flex flex-wrap items-center gap-1 text-[10px] text-foreground-secondary">
+                  <span>CloudWatch:</span>
+                  <ObservedHealthBadge
+                    resourceType={resource.type}
+                    monitoring={resource.monitoring}
+                  />
+                </div>
               ) : null}
             </div>
           );
@@ -204,12 +265,19 @@ export function ResourcesPage() {
         header: "Monthly Cost",
         sortKey: "monthlyCostUsd",
         align: "right",
-        cell: (resource) => (
-          <CurrencyDisplay
-            amountUsd={resource.monthlyCostUsd}
-            className="text-[13px] font-medium"
-          />
-        ),
+        cell: (resource) =>
+          resource.source === "CLOUD_IMPORT" &&
+          resource.costEstimateSet === false &&
+          resource.monthlyCostUsd === "0.00" ? (
+            <span className="text-[12px] text-muted" title="Estimated manually">
+              Unset estimate
+            </span>
+          ) : (
+            <CurrencyDisplay
+              amountUsd={resource.monthlyCostUsd}
+              className="text-[13px] font-medium"
+            />
+          ),
       },
       {
         id: "updatedAt",
@@ -312,39 +380,83 @@ export function ResourcesPage() {
         }
       />
 
-      {stats ? (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <MetricCard
-            label="Inventory Size"
-            value={stats.totalResources}
-            sublabel={`${stats.healthPercentage.toFixed(0)}% healthy`}
-            icon={Server}
-          />
-          <MetricCard
-            label="Healthy Resources"
-            value={stats.healthyResources}
-            sublabel="Normal operating state"
-            tone="success"
-          />
-          <MetricCard
-            label="Degraded / Critical"
-            value={stats.criticalResources + stats.warningResources}
-            sublabel={`${stats.criticalResources} critical · ${stats.warningResources} warning`}
-            tone={stats.criticalResources > 0 ? "danger" : "warning"}
-          />
-          <MetricCard
-            label="Estimated Monthly Cost"
-            value={<CurrencyDisplay amountUsd={stats.monthlyCostUsd} />}
-            sublabel={
-              <span>
-                Recorded allocations · <CurrencyDisplay amountUsd={stats.annualCostUsd} />
-                /yr
-              </span>
-            }
-            tone="primary"
-          />
-        </div>
-      ) : null}
+      {stats
+        ? (() => {
+            const observedHealth =
+              stats.observedHealthResources ??
+              stats.healthyResources + stats.warningResources + stats.criticalResources;
+            const costEstimated = stats.costEstimatedResources ?? stats.totalResources;
+            const allEstimatesUnset = stats.totalResources > 0 && costEstimated === 0;
+            return (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+                <MetricCard
+                  label="Inventory Size"
+                  value={stats.totalResources}
+                  sublabel={
+                    stats.totalResources === 0
+                      ? "No health observations available"
+                      : observedHealth === 0
+                        ? "No health observations available"
+                        : `${observedHealth}/${stats.totalResources} observed · ${stats.healthPercentage.toFixed(0)}% healthy`
+                  }
+                  icon={Server}
+                />
+                <MetricCard
+                  label="Healthy Resources"
+                  value={stats.healthyResources}
+                  sublabel={
+                    stats.totalResources > 0 && observedHealth === 0
+                      ? "No health observations yet"
+                      : "Normal operating state"
+                  }
+                  tone="success"
+                />
+                <MetricCard
+                  label="Unknown Health"
+                  value={stats.unknownResources}
+                  sublabel={
+                    stats.unknownResources > 0
+                      ? `${observedHealth} of ${stats.totalResources} observed`
+                      : "All resources observed"
+                  }
+                  tone={stats.unknownResources > 0 ? "warning" : "default"}
+                />
+                <MetricCard
+                  label="Degraded / Critical"
+                  value={stats.criticalResources + stats.warningResources}
+                  sublabel={`${stats.criticalResources} critical · ${stats.warningResources} warning`}
+                  tone={stats.criticalResources > 0 ? "danger" : "warning"}
+                />
+                <MetricCard
+                  label="Estimated Monthly Cost"
+                  value={
+                    allEstimatesUnset ? (
+                      "No estimates available"
+                    ) : (
+                      <CurrencyDisplay amountUsd={stats.monthlyCostUsd} />
+                    )
+                  }
+                  sublabel={
+                    allEstimatesUnset ? (
+                      `0 of ${stats.totalResources} resources have estimates`
+                    ) : costEstimated < stats.totalResources ? (
+                      <span>
+                        Estimated for {costEstimated} of {stats.totalResources} resources
+                      </span>
+                    ) : (
+                      <span>
+                        Recorded allocations ·{" "}
+                        <CurrencyDisplay amountUsd={stats.annualCostUsd} />
+                        /yr
+                      </span>
+                    )
+                  }
+                  tone="primary"
+                />
+              </div>
+            );
+          })()
+        : null}
 
       <FilterBar hasActiveFilters={hasActiveFilters} onReset={handleResetFilters}>
         <SearchInput
@@ -422,7 +534,45 @@ export function ResourcesPage() {
             </option>
           ))}
         </Select>
+
+        <Select
+          aria-label="Filter by resource source"
+          value={queryParams.source ?? ""}
+          onChange={(event) =>
+            updateParam({ source: (event.target.value as ResourceSource) || undefined })
+          }
+          className="w-full sm:w-36"
+        >
+          <option value="">All Sources</option>
+          {RESOURCE_SOURCES.map((source) => (
+            <option key={source} value={source}>
+              {formatResourceSourceLabel(source)}
+            </option>
+          ))}
+        </Select>
       </FilterBar>
+
+      {(listData?.resources ?? []).some((resource) => resource.syncStatus === "STALE") ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-lg border border-warning-border bg-warning-soft/45 p-3 text-[12px]"
+        >
+          <AlertTriangle
+            aria-hidden="true"
+            className="mt-0.5 h-4 w-4 shrink-0 text-warning"
+          />
+          <div>
+            <p className="font-semibold text-foreground">
+              Stale Cloud Resources Detected
+            </p>
+            <p className="mt-0.5 text-foreground-secondary">
+              One or more AWS-imported resources were absent during the latest complete
+              cloud sync and are flagged STALE. Their recorded health, manual costs,
+              dependencies, and incident history remain intact.
+            </p>
+          </div>
+        </div>
+      ) : null}
 
       <DataTable
         data={listData?.resources ?? []}
@@ -495,7 +645,28 @@ export function ResourcesPage() {
                   </p>
                 </div>
                 <div className="flex flex-col items-end gap-1">
-                  <StatusBadge status={resource.status} />
+                  <div className="flex items-center gap-1">
+                    <StatusBadge status={resource.status} />
+                    <ResourceHealthPopover
+                      resource={resource}
+                      simulationState={simOverlay?.simulationState}
+                    />
+                  </div>
+                  {resource.providerState ? (
+                    <ProviderStateBadge
+                      providerState={resource.providerState}
+                      resourceType={resource.type}
+                    />
+                  ) : null}
+                  {resource.source === "CLOUD_IMPORT" && resource.provider === "AWS" ? (
+                    <ObservedHealthBadge
+                      resourceType={resource.type}
+                      monitoring={resource.monitoring}
+                    />
+                  ) : null}
+                  {resource.syncStatus && resource.syncStatus !== "SYNCED" ? (
+                    <StatusBadge status={resource.syncStatus} />
+                  ) : null}
                   {simOverlay && simOverlay.simulationState !== "UNAFFECTED" ? (
                     <StatusBadge status={simOverlay.simulationState} />
                   ) : null}
@@ -541,8 +712,11 @@ export function ResourcesPage() {
         open={drawerOpen}
         onOpenChange={(open) => {
           setDrawerOpenState(open);
-          if (!open && createFromUrl) {
-            updateParam({ action: undefined }, false);
+          if (!open) {
+            setEditingResource(null);
+            if (createFromUrl) {
+              updateParam({ action: undefined }, false);
+            }
           }
         }}
         resource={editingResource}

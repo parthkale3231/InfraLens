@@ -8,9 +8,12 @@ import { ProtectedRoute } from "@/features/auth/routing/ProtectedRoute.tsx";
 import { RootRedirect } from "@/features/auth/routing/RootRedirect.tsx";
 import { RouteErrorBoundary } from "@/features/errors/RouteErrorBoundary.tsx";
 import {
+  CloudIntegrationsPage,
+  CostAnalyticsPage,
   IncidentDetailPage,
   IncidentsPage,
   LoginPage,
+  MonitoringPage,
   NotFoundPage,
   OverviewPage,
   RegisterPage,
@@ -108,6 +111,27 @@ export const appRoutes: RouteObject[] = [
                 element: withRouteSuspense(
                   <SimulationDetailPage />,
                   "Loading simulation detail...",
+                ),
+              },
+              {
+                path: "integrations",
+                element: withRouteSuspense(
+                  <CloudIntegrationsPage />,
+                  "Loading cloud integrations...",
+                ),
+              },
+              {
+                path: "costs",
+                element: withRouteSuspense(
+                  <CostAnalyticsPage />,
+                  "Loading AWS cost analytics...",
+                ),
+              },
+              {
+                path: "monitoring",
+                element: withRouteSuspense(
+                  <MonitoringPage />,
+                  "Loading CloudWatch monitoring...",
                 ),
               },
               {

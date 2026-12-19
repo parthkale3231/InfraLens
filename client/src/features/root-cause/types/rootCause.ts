@@ -1,5 +1,6 @@
 import type {
   CandidateEvidenceOrigin,
+  CloudMonitoringStatus,
   DependencyRelationship,
   IncidentSeverity,
   IncidentStatus,
@@ -15,6 +16,19 @@ import type {
   RootCauseEvidenceSource,
 } from "@infralens/shared";
 import type { ResourceSnapshotDto } from "@/features/incidents/types/incident.ts";
+import type { MonitoringHealthEvaluationDto } from "@/features/integrations/types/cloud.ts";
+
+export interface MonitoringEvidenceObservationDto {
+  resourceId: string;
+  resourceName: string;
+  resourceType: "EC2" | "RDS" | "S3";
+  region: string;
+  observedStatus: CloudMonitoringStatus;
+  fetchedAt: string;
+  observedAt?: string;
+  dependencyPath: RootCausePathNodeDto[];
+  evaluations: MonitoringHealthEvaluationDto[];
+}
 
 export interface RootCauseGraphNodeDto {
   id: string;
@@ -68,6 +82,7 @@ export interface RootCauseAnalysisResult {
   candidates: RootCauseCandidateDto[];
   evidenceLimitations: string[];
   originRecommendations: string[];
+  monitoringEvidence?: MonitoringEvidenceObservationDto[];
 }
 
 export interface IncidentRootCauseContextDto {
