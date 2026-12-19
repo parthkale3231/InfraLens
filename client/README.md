@@ -1,73 +1,45 @@
-# React + TypeScript + Vite
+# InfraLens Frontend (`@infralens/client`)
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+The web console for InfraLens, built with React 19, TypeScript 6, Vite 8, Tailwind CSS v4, React Router, TanStack Query, React Flow, Dagre, and Recharts.
 
-Currently, two official plugins are available:
+## Overview
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+`client/` implements the authenticated single-page application consuming `@infralens/shared` schemas and the Express REST API under `/api/v1`:
 
-## React Compiler
+- **Authentication & Session Protection:** Cookie-based session restoration (`/auth/me`), login/registration forms (`react-hook-form` + Zod), CSRF `X-Requested-With` header injection, session-epoch stale-`401` defense, and per-user query cache isolation.
+- **Operational Workspaces:** Operations Overview (`/overview`), Resource Inventory & Detail (`/resources`, `/resources/:id`), Interactive Dependency Topology (`/topology`), Incident Management & Investigation (`/incidents`, `/incidents/:id`), RootLens RCA (`/root-cause`), Failure Simulations (`/simulations`, `/simulations/:id`), AWS Cloud Integrations (`/integrations`), Cost Analytics (`/costs`), CloudWatch Monitoring (`/monitoring`), and Console Settings (`/settings`).
+- **Theming & Responsive UI:** Semantic dark-default / light-mode CSS tokens, self-hosted `@fontsource/inter` and `@fontsource/jetbrains-mono` typography, and responsive desktop/mobile navigation drawers.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Development & Build Commands
 
-## Expanding the ESLint configuration
+Run commands from the repository root so `@infralens/shared` builds cleanly before frontend checks:
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+```bash
+# Start Vite dev server (http://localhost:5173, proxies /api -> http://localhost:5000)
+npm run dev -w client
 
-```js
-export default defineConfig([
-  globalIgnores(["dist"]),
-  {
-    files: ["**/*.{ts,tsx}"],
-    extends: [
-      // Other configs...
+# TypeScript checks (production app, Vite config, and Vitest test configs)
+npm run typecheck -w client
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
+# ESLint validation
+npm run lint -w client
 
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ["./tsconfig.node.json", "./tsconfig.app.json"],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-]);
+# Frontend Vitest + React Testing Library suite (mocked fetch, jsdom)
+npm run test -w client
+
+# Production Vite bundle output -> client/dist/
+npm run build -w client
 ```
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+> **Note:** Configure optional `VITE_API_BASE_URL` only if serving the frontend against a non-proxied API origin; by default the client resolves `/api/v1`.
 
-```js
-// eslint.config.js
-import reactX from "eslint-plugin-react-x";
-import reactDom from "eslint-plugin-react-dom";
+## Architecture & Testing Docs
 
-export default defineConfig([
-  globalIgnores(["dist"]),
-  {
-    files: ["**/*.{ts,tsx}"],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs["recommended-typescript"],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ["./tsconfig.node.json", "./tsconfig.app.json"],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-]);
-```
+- [Frontend Architecture](../docs/FRONTEND_ARCHITECTURE.md)
+- [Frontend Authentication & Sessions](../docs/FRONTEND_AUTHENTICATION.md)
+- [Frontend Operations Dashboard & Resources](../docs/FRONTEND_DASHBOARD.md)
+- [Frontend Interactive Service Topology](../docs/FRONTEND_TOPOLOGY.md)
+- [Frontend Incident Management & Investigation](../docs/FRONTEND_INCIDENTS.md)
+- [Frontend RootLens Analysis](../docs/FRONTEND_ROOTLENS.md)
+- [Frontend Failure Simulation & Recovery](../docs/FRONTEND_SIMULATIONS.md)
+- [Testing & Quality Verification](../docs/TESTING.md)

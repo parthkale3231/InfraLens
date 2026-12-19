@@ -29,7 +29,7 @@ client/
     │   ├── feedback/           # EmptyState, ErrorState, LoadingState
     │   ├── layout/             # AppShell (+ ActiveSimulationBanner), AppHeader (+ AccountMenu), Sidebar, MobileNavDrawer, navigation
     │   └── ui/                 # Button, IconButton, Card, Badge, StatusBadge, inputs, Tooltip
-    ├── features/               # Route modules (auth, overview, resources, topology, incidents, root-cause, simulations, integrations, settings, errors)
+    ├── features/               # Route modules (auth, overview, resources, topology, incidents, root-cause, simulations, integrations, costs, monitoring, settings, errors)
     ├── hooks/                  # useTheme, useLayoutPreferences, useApiHealthQuery, useOwnerQueryKeyScope, useDocumentTitle
     ├── lib/
     │   ├── api/                # Fetch wrapper (client.ts), friendly error translation (errorMessages.ts), system health (health.ts)
@@ -77,7 +77,7 @@ InfraLens keeps server state cleanly separated from local UI preferences:
 
 - **Desktop (`md` and above):** Sticky left sidebar (`252px` expanded / `72px` compact icon rail with tooltips) + sticky header bar showing route breadcrumbs, backend API availability badge, and theme switcher.
 - **Mobile (`< md`):** Radix Dialog slide-over `MobileNavDrawer` triggered from the header hamburger button; supports Escape dismissal, focus management, explicit close controls, and automatic close after navigation.
-- **Lazy routes:** All feature and detail views (`/overview`, `/resources`, `/resources/:id`, `/topology`, `/incidents`, `/incidents/:id`, `/root-cause`, `/simulations`, `/simulations/:id`, `/settings`) are lazily loaded with route-level `Suspense` (`LoadingState`), code-split via Rolldown vendor chunks, and guarded by `RouteErrorBoundary` plus `NotFoundPage`.
+- **Lazy routes:** All feature and detail views (`/login`, `/register`, `/overview`, `/resources`, `/resources/:id`, `/topology`, `/incidents`, `/incidents/:id`, `/root-cause`, `/simulations`, `/simulations/:id`, `/integrations`, `/costs`, `/monitoring`, `/settings`) are lazily loaded with route-level `Suspense` (`LoadingState`), code-split via Rolldown vendor chunks, and guarded by `RouteErrorBoundary` plus `NotFoundPage`.
 
 ---
 

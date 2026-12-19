@@ -1,6 +1,6 @@
 # InfraLens Infrastructure Inventory Management
 
-> **Scope & Provider Note:** InfraLens currently models **manually registered** cloud and on-premises infrastructure resources. Resource health statuses and monthly cost figures are user-supplied metadata and are not fetched from live AWS, Azure, or GCP APIs.
+> **Scope & Provider Note:** InfraLens supports both **manually registered** infrastructure resources (across AWS, Azure, GCP, On-Premises, and Other) and **optional read-only AWS Cloud Import** (`CLOUD_IMPORT` via `STS:AssumeRole`). Recorded resource health (`Resource.status`) and manual cost estimates (`Resource.monthlyCostUsd`) are preserved separately from AWS discovery `providerState`, CloudWatch observed telemetry, Cost Explorer account spend, and failure simulation overlays. See [AWS Cloud Integration](AWS_INTEGRATION.md).
 
 ---
 
@@ -21,32 +21,45 @@ All endpoints under `/api/v1/resources` require an active session (`requireAuth`
 
 ## 2. Resource Model (`server/src/models/resource.model.ts`)
 
-| Field                     | Storage Type            | API Representation | Rules & Constraints                                                                                                                                                          |
-| ------------------------- | ----------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ownerId`                 | `ObjectId` (ref `User`) | Omitted from DTO   | Required, immutable, server-derived only                                                                                                                                     |
-| `name`                    | `String`                | `name`             | Required, trimmed, 2–80 chars                                                                                                                                                |
-| `normalizedName`          | `String`                | Omitted from DTO   | Internal lowercase copy for unique indexing                                                                                                                                  |
-| `provider`                | `String` enum           | `provider`         | `AWS`, `AZURE`, `GCP`, `ON_PREMISES`, `OTHER`                                                                                                                                |
-| `type`                    | `String` enum           | `type`             | `EC2`, `RDS`, `S3`, `LAMBDA`, `EKS`, `LOAD_BALANCER`, `VIRTUAL_MACHINE`, `DATABASE`, `REDIS`, `KUBERNETES`, `DOCKER_CONTAINER`, `API_SERVICE`, `STORAGE`, `NETWORK`, `OTHER` |
-| `environment`             | `String` enum           | `environment`      | `DEVELOPMENT`, `TESTING`, `STAGING`, `PRODUCTION`                                                                                                                            |
-| `region`                  | `String`                | `region`           | Required, trimmed, 1–50 chars (e.g., `ap-south-1`, `us-east-1`, `local`)                                                                                                     |
-| `status`                  | `String` enum           | `status`           | `HEALTHY`, `WARNING`, `CRITICAL`, `UNKNOWN` (default `UNKNOWN`)                                                                                                              |
-| `description`             | `String` (optional)     | `description`      | Trimmed, max 500 chars                                                                                                                                                       |
-| `monthlyCostCents`        | `Number` (integer)      | `monthlyCostUsd`   | Stored in integer cents (`0` to `10,000,000,000`), exposed as fixed 2-decimal string                                                                                         |
-| `tags`                    | `String[]`              | `tags`             | Max 10 tags, 1–30 chars each, case-insensitive duplicate rejection                                                                                                           |
-| `metadata`                | `Mixed`                 | `metadata`         | Flat key/value map (`string \| number \| boolean`), max 20 keys; blocks `$`, `.`, `__proto__`, `constructor`, `prototype`, nested objects, and credential-like keys          |
-| `createdAt` / `updatedAt` | `Date`                  | ISO-8601 string    | Managed automatically via Mongoose `timestamps: true`                                                                                                                        |
+| Field                     | Storage Type             | API Representation    | Rules & Constraints                                                                                                                                                          |
+| ------------------------- | ------------------------ | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ownerId`                 | `ObjectId` (ref `User`)  | Omitted from DTO      | Required, immutable, server-derived only                                                                                                                                     |
+| `name`                    | `String`                 | `name`                | Required, trimmed, 2–80 chars                                                                                                                                                |
+| `normalizedName`          | `String`                 | Omitted from DTO      | Internal lowercase copy for unique indexing                                                                                                                                  |
+| `provider`                | `String` enum            | `provider`            | `AWS`, `AZURE`, `GCP`, `ON_PREMISES`, `OTHER`                                                                                                                                |
+| `type`                    | `String` enum            | `type`                | `EC2`, `RDS`, `S3`, `LAMBDA`, `EKS`, `LOAD_BALANCER`, `VIRTUAL_MACHINE`, `DATABASE`, `REDIS`, `KUBERNETES`, `DOCKER_CONTAINER`, `API_SERVICE`, `STORAGE`, `NETWORK`, `OTHER` |
+| `environment`             | `String` enum            | `environment`         | `DEVELOPMENT`, `TESTING`, `STAGING`, `PRODUCTION`                                                                                                                            |
+| `region`                  | `String`                 | `region`              | Required, trimmed, 1–50 chars (e.g., `ap-south-1`, `us-east-1`, `local`)                                                                                                     |
+| `status`                  | `String` enum            | `status`              | `HEALTHY`, `WARNING`, `CRITICAL`, `UNKNOWN` (default `UNKNOWN`)                                                                                                              |
+| `description`             | `String` (optional)      | `description`         | Trimmed, max 500 chars                                                                                                                                                       |
+| `monthlyCostCents`        | `Number` (integer)       | `monthlyCostUsd`      | Stored in integer cents (`0` to `10,000,000,000`), exposed as fixed 2-decimal string                                                                                         |
+| `costEstimateSet`         | `Boolean` (optional)     | `costEstimateSet`     | Explicit flag distinguishing intentional `"0.00"` manual allocation vs unset cloud-import defaults                                                                           |
+| `source`                  | `String` enum            | `source`              | `MANUAL` (default, immutable) or `CLOUD_IMPORT`                                                                                                                              |
+| `cloudConnectionId`       | `ObjectId` (optional)    | `cloudConnectionId`   | Reference to `CloudConnection` for imported resources                                                                                                                        |
+| `cloudAccountId`          | `String` (optional)      | Omitted from DTO      | AWS 12-digit account ID used for internal unique identity indexing                                                                                                           |
+| `cloudScope`              | `String` (optional)      | Omitted from DTO      | AWS scope (`<region>` for EC2/RDS, `"global"` for S3 buckets)                                                                                                                |
+| `externalResourceId`      | `String` (optional)      | `externalResourceId`  | Provider identifier (EC2 instance ID, RDS identifier, S3 bucket name)                                                                                                        |
+| `externalResourceArn`     | `String` (optional)      | `externalResourceArn` | AWS resource ARN when returned by discovery                                                                                                                                  |
+| `providerState`           | `String` (optional)      | `providerState`       | Cloud-reported lifecycle state (e.g., `running`, `available`, `bucket-present`)                                                                                              |
+| `syncStatus`              | `String` enum (optional) | `syncStatus`          | `SYNCED`, `STALE`, or `DISCONNECTED`                                                                                                                                         |
+| `lastSyncedAt`            | `Date` (optional)        | `lastSyncedAt`        | ISO-8601 timestamp of last cloud sync                                                                                                                                        |
+| `tags`                    | `String[]`               | `tags`                | Max 10 tags, 1–30 chars each, case-insensitive duplicate rejection                                                                                                           |
+| `metadata`                | `Mixed`                  | `metadata`            | Flat key/value map (`string \| number \| boolean`), max 20 keys; blocks `$`, `.`, `__proto__`, `constructor`, `prototype`, nested objects, and credential-like keys          |
+| `createdAt` / `updatedAt` | `Date`                   | ISO-8601 string       | Managed automatically via Mongoose `timestamps: true`                                                                                                                        |
 
 ---
 
 ## 3. Indexing Strategy
 
-| Index Definition                                                     | Purpose                                                                                                                                                                                           |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `{ ownerId: 1, environment: 1, normalizedName: 1 }` (`unique: true`) | Enforces case-insensitive unique resource names per `(ownerId, environment)` while allowing reuse across environments or users; serves `ownerId` and `ownerId + environment` left-prefix queries. |
-| `{ ownerId: 1, createdAt: -1, _id: -1 }`                             | Accelerates default paginated listing sorted newest-first with deterministic `_id` tie-breaking.                                                                                                  |
-| `{ ownerId: 1, status: 1 }`                                          | Supports status filtering and health breakdowns.                                                                                                                                                  |
-| `{ ownerId: 1, provider: 1 }`                                        | Supports cloud provider filtering.                                                                                                                                                                |
+| Index Definition                                                                                                                                                              | Purpose                                                                                                                                                                 |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `resource_manual_unique_name`: `{ ownerId: 1, environment: 1, normalizedName: 1 }` (`unique`, `source: "MANUAL"`)                                                             | Enforces case-insensitive unique manual resource names per `(ownerId, environment)` without colliding with cloud-imported assets.                                       |
+| `resource_cloud_import_unique_identity`: `{ ownerId: 1, provider: 1, cloudAccountId: 1, cloudScope: 1, type: 1, externalResourceId: 1 }` (`unique`, `source: "CLOUD_IMPORT"`) | Prevents duplicate cloud imports for the same `(ownerId, provider, account, scope, type, externalResourceId)` while keeping `CLOUD_IMPORT` separate from manual assets. |
+| `{ ownerId: 1, cloudConnectionId: 1 }`                                                                                                                                        | Supports cloud connection resource counts, sync diffs, and disconnect updates.                                                                                          |
+| `{ ownerId: 1, source: 1 }`                                                                                                                                                   | Accelerates filtering by `MANUAL` vs `CLOUD_IMPORT` origin.                                                                                                             |
+| `{ ownerId: 1, createdAt: -1, _id: -1 }`                                                                                                                                      | Accelerates default paginated listing sorted newest-first with deterministic `_id` tie-breaking.                                                                        |
+| `{ ownerId: 1, status: 1 }`                                                                                                                                                   | Supports status filtering and health breakdowns.                                                                                                                        |
+| `{ ownerId: 1, provider: 1 }`                                                                                                                                                 | Supports cloud provider filtering.                                                                                                                                      |
 
 ---
 
@@ -127,8 +140,8 @@ Supported query parameters (validated via strict `resourceQuerySchema`):
 
 - `page` (default `1`, min `1`, max `10000`)
 - `limit` (default `10`, min `1`, max `100`)
-- `search` (case-insensitive escaped regex against `name`, `region`, and `tags`; max 100 chars)
-- `provider`, `type`, `environment`, `status` (exact enum filters)
+- `search` (case-insensitive escaped regex against `name`, `region`, `externalResourceId`, and `tags`; max 100 chars)
+- `provider`, `type`, `environment`, `status`, `source` (`MANUAL` | `CLOUD_IMPORT`) (exact enum filters)
 - `sortBy` (`createdAt`, `updatedAt`, `name`, `monthlyCostUsd`, `status`, `environment`, `provider`; default `createdAt`)
 - `sortOrder` (`asc` | `desc`; default `desc`) with deterministic `_id` tie-breaker
 
@@ -153,6 +166,6 @@ Runs a `$match` (`ownerId: new ObjectId(ownerId)`) followed by a single `$facet`
 
 ## 7. Known Limitations & Future Integration
 
-- **Dependency deletion protection:** `DELETE /api/v1/resources/:id` and environment changes via `PATCH /api/v1/resources/:id` are blocked with `409 RESOURCE_HAS_DEPENDENCIES` while incoming or outgoing dependencies exist. See [Dependency Mapping & Failure Impact](DEPENDENCIES.md).
-- **Incident history retention:** Cascade or archival rules for incidents will be introduced alongside the incident management module.
-- **Manual inventory only:** Live cloud-provider discovery, billing sync, and automated telemetry polling are out of scope for this milestone.
+- **Dependency deletion protection:** `DELETE /api/v1/resources/:id` and environment changes via `PATCH /api/v1/resources/:id` are blocked with `409 RESOURCE_HAS_DEPENDENCIES` while incoming or outgoing dependencies exist. Deleting the target of an active failure simulation is blocked with `409 RESOURCE_IN_ACTIVE_SIMULATION`. See [Dependency Mapping & Failure Impact](DEPENDENCIES.md) and [Failure Simulation & Recovery](SIMULATIONS.md).
+- **Incident history preservation:** Deleting an unlinked resource leaves historical `Incident` snapshots (`originResourceSnapshot` and `impactSnapshot`) intact and deletes associated cached `CloudMetricSnapshot` documents cleanly.
+- **Provider scope:** Optional read-only cloud discovery, Cost Explorer analytics, and CloudWatch monitoring are implemented for **AWS**; Azure and GCP resources can be modeled manually via the inventory API.

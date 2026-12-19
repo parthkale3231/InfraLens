@@ -1,6 +1,6 @@
 # InfraLens Authorization & Ownership Architecture
 
-> **Scope Distinction:** The authentication middleware (`requireAuth`) and ownership utilities (`server/src/utils/authorization.ts`) are **implemented and verified**. Domain models for infrastructure resources, resource dependencies, incidents, infrastructure events, and RCA reports are **planned for upcoming milestones** and do not exist in the codebase yet.
+> **Implementation Status:** Authentication (`requireAuth`), ownership utilities (`server/src/utils/authorization.ts`), and all domain modules (infrastructure resources, dependencies, incidents, RootLens RCA, failure simulations, and AWS cloud integrations) are **implemented and verified**.
 
 ---
 
@@ -23,7 +23,7 @@ sequenceDiagram
     participant Client as Authenticated Client
     participant Auth as requireAuth Middleware
     participant Authz as authorization.ts Utilities
-    participant Service as Domain Service (Planned)
+    participant Service as Domain Service
     participant DB as MongoDB
 
     Client->>Auth: Request with HTTP-only session cookie
@@ -63,12 +63,12 @@ Two query-scoping helpers are provided:
    - Validates `ownerId` (`401 UNAUTHORIZED` if malformed).
    - Spreads optional filters **before** `ownerId` so caller-supplied properties can never replace `ownerId`.
 
-### Planned Module Integration Example
+### Implemented Module Integration Pattern
 
-Future services (infrastructure inventory, dependencies, incidents, events, and RCA reports) should enforce ownership directly in MongoDB queries rather than fetching globally and filtering in JavaScript:
+All domain services (infrastructure inventory, dependencies, incidents, failure simulations, RootLens RCA, and cloud integrations) enforce ownership directly inside MongoDB queries rather than fetching globally and filtering in JavaScript:
 
 ```ts
-// Single-resource read / update / delete (planned pattern)
+// Single-resource read / update / delete
 const ownerId = getAuthenticatedUserId(req);
 const filter = buildOwnedResourceFilter(req.params.id, ownerId);
 const resource = await ResourceModel.findOne(filter);
@@ -76,7 +76,7 @@ if (!resource) {
   throw new AppError("Infrastructure resource not found", 404, "RESOURCE_NOT_FOUND");
 }
 
-// Collection listing (planned pattern)
+// Collection listing
 const listFilter = buildOwnedScopeFilter(ownerId, { status: query.status });
 const resources = await ResourceModel.find(listFilter);
 ```
@@ -108,4 +108,3 @@ For state-changing authenticated or auth requests from the React frontend (`http
 
 - Single-owner workspace model only; shared team workspaces, admin roles, and organization RBAC are intentionally out of scope.
 - `logout` invalidates all sessions for an account globally via `tokenVersion` rather than individual per-device tokens.
-- Domain resource models and ownership routes remain to be implemented in subsequent milestones.
