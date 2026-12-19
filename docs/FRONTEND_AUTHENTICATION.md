@@ -67,7 +67,7 @@ sequenceDiagram
 ## 4. Protected Routes, Guest Routes, and Safe Redirects
 
 - **Public guest-only routes (`/login`, `/register`):** Wrapped in `GuestRoute`; signed-in users are redirected into the workspace automatically.
-- **Protected workspace routes (`/overview`, `/resources`, `/topology`, `/incidents`, `/root-cause`, `/simulations`, `/settings`):** Wrapped in `ProtectedRoute` + `AppShell`. Unauthenticated visitors are redirected to `/login` with `state.from` saved.
+- **Protected workspace routes (`/overview`, `/resources`, `/resources/:id`, `/topology`, `/incidents`, `/incidents/:id`, `/root-cause`, `/simulations`, `/simulations/:id`, `/integrations`, `/costs`, `/monitoring`, `/settings`):** Wrapped in `ProtectedRoute` + `AppShell`. Unauthenticated visitors are redirected to `/login` with `state.from` saved.
 - **Root route (`/`):** `RootRedirect` checks `/auth/me` and navigates authenticated users to `/overview` and guests to `/login`.
 - **Open-redirect & logout return-path defense:** `resolveSafeAuthRedirect()` accepts only validated internal paths starting with a single `/` (rejecting external URLs, `//protocol-relative` paths, backslashes, `/login`, and `/register`). During an explicit Sign Out, `AuthSessionProvider` sets a StrictMode-safe explicit-logout flag (`isExplicitLogout`) so `ProtectedRoute` omits `state.from` on redirect to `/login` (preventing User A's last visited route from carrying over to a subsequent sign-in or registration by User B); `GuestRoute` clears the flag once the login/register screen settles.
 - **Synchronous double-submit mutex:** Both `LoginForm` and `RegisterForm` pair React state disabling with a synchronous `submitLockRef` guard across async Zod schema validation so rapid sub-frame clicks cannot dispatch duplicate `POST /auth/login` or `POST /auth/register` requests.
@@ -92,5 +92,5 @@ Frontend Vitest suites under `client/src/features/auth/` verify form validation,
 
 ## 7. Known Scope Boundaries
 
-- InfraLens currently supports email/password authentication via HTTP-only cookies; password reset flows, email verification, "Remember me" persistent toggles, and OAuth/social providers are outside this milestone.
-- Domain workspace views (`/resources`, `/topology`, `/incidents`, `/root-cause`, `/simulations`) are protected behind authentication and show empty workspace states pending upcoming feature UI integrations.
+- InfraLens currently supports email/password authentication via HTTP-only cookies; password reset flows, email verification, "Remember me" persistent toggles, and OAuth/social providers are outside the current scope.
+- All protected domain workspace routes (`/overview`, `/resources`, `/topology`, `/incidents`, `/root-cause`, `/simulations`, `/integrations`, `/costs`, `/monitoring`, `/settings`) are implemented and consume live authenticated backend APIs.
