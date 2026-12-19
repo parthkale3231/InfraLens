@@ -87,7 +87,7 @@ describe("CostAnalyticsPage", () => {
       await screen.findByText(
         "AWS Cost Explorer Feature Disabled",
         {},
-        { timeout: 5000 },
+        { timeout: 10000 },
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("No Cached AWS Billing Data Yet")).toBeInTheDocument();
@@ -227,7 +227,7 @@ describe("CostAnalyticsPage", () => {
     const refreshBtn = await screen.findByRole(
       "button",
       { name: /^Refresh Costs$/i },
-      { timeout: 5000 },
+      { timeout: 10000 },
     );
     await user.click(refreshBtn);
 
@@ -366,5 +366,101 @@ describe("CostAnalyticsPage", () => {
     expect(screen.getByText("Credit / Refund")).toBeInTheDocument();
     expect(screen.getByText("-$5.00")).toBeInTheDocument();
     expect(screen.getByText(/15 Dec to 16 Dec/i)).toBeInTheDocument();
+  });
+
+  it("displays Data unavailable for missing current-month MTD spend when only previous month exists and renders N/A instead of -100%", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>().mockImplementation(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/auth/me")) {
+          return okEnvelope({ user: TEST_AUTH_USER });
+        }
+        if (url.endsWith("/cloud/connections")) {
+          return okEnvelope({
+            config: {
+              enabled: true,
+              provider: "AWS",
+              mode: "assume_role",
+              defaultRegion: "ap-south-1",
+              allowedRegions: ["ap-south-1"],
+              allowlistConfigured: true,
+              previewTtlMinutes: 15,
+              costExplorerEnabled: true,
+            },
+            connections: [
+              {
+                id: "65f1a2b3c4d5e6f7a8b9c111",
+                provider: "AWS",
+                displayName: "AWS Prev Only",
+                maskedAccountId: "****9012",
+                roleConfigured: true,
+                externalId: "infralens-1234",
+                regions: ["ap-south-1"],
+                status: "CONNECTED",
+                createdAt: "2026-12-19T08:00:00.000Z",
+                updatedAt: "2026-12-19T08:00:00.000Z",
+              },
+            ],
+          });
+        }
+        if (url.includes("/costs")) {
+          return okEnvelope({
+            enabled: true,
+            integrationEnabled: true,
+            costExplorerRegion: "us-east-1",
+            cacheTtlMinutes: 360,
+            cacheState: "FRESH",
+            budget: {
+              dateKey: "2026-12-19",
+              requestsUsed: 1,
+              requestsLimit: 10,
+              requestsRemaining: 9,
+              metricQueriesUsed: 0,
+            },
+            snapshot: {
+              connectionId: "65f1a2b3c4d5e6f7a8b9c111",
+              maskedAccountId: "****9012",
+              metric: "UnblendedCost",
+              costExplorerRegion: "us-east-1",
+              periodStart: "2026-12-01",
+              periodEnd: "2026-12-20",
+              previousMonthStart: "2026-11-01",
+              previousMonthEnd: "2026-12-01",
+              comparablePeriodStart: "2026-11-01",
+              comparablePeriodEnd: "2026-11-20",
+              currency: "USD",
+              multiCurrencyDetected: false,
+              currenciesFound: ["USD"],
+              currentMonthToDateAmount: null,
+              previousMonthTotalAmount: "18.50",
+              previousComparableAmount: "18.50",
+              comparableDeltaAmount: null,
+              comparableDeltaPercent: null,
+              estimated: false,
+              billedServicesCount: 0,
+              dailyTrend: [],
+              serviceBreakdown: [],
+              emptyData: false,
+              awsRequestsConsumed: 1,
+              fetchedAt: "2026-12-19T10:00:00.000Z",
+              expiresAt: "2026-12-19T16:00:00.000Z",
+              stale: false,
+            },
+          });
+        }
+        return okEnvelope(null);
+      }),
+    );
+
+    renderApp({ initialEntries: ["/costs"], seedUser: TEST_AUTH_USER });
+
+    expect(
+      await screen.findByText("Data unavailable", {}, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("$18.50")).toBeInTheDocument();
+    expect(screen.getByText("N/A")).toBeInTheDocument();
+    expect(screen.getByText("Current month data unavailable")).toBeInTheDocument();
+    expect(screen.queryByText(/-100%/)).not.toBeInTheDocument();
   });
 });

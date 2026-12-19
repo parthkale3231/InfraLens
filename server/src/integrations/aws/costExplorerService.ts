@@ -162,8 +162,68 @@ export function aggregateCostExplorerResults(params: {
   let currentMtdScaled = 0n;
   let prevMonthScaled = 0n;
   let prevComparableScaled = 0n;
+  let hasCurrentMetric = false;
+  let hasPrevMonthMetric = false;
+  let hasPrevComparableMetric = false;
   let anyCurrentEstimated = false;
-  let hasAnyMetricEntry = false;
+
+  const recordMetric = (params: {
+    startDate: string;
+    isCurrentMonth: boolean;
+    isPrevMonth: boolean;
+    isPrevComparable: boolean;
+    periodEstimated: boolean;
+    unit: string;
+    scaled: bigint;
+    serviceName?: string;
+  }): void => {
+    const {
+      startDate,
+      isCurrentMonth,
+      isPrevMonth,
+      isPrevComparable,
+      periodEstimated,
+      unit,
+      scaled,
+      serviceName,
+    } = params;
+
+    currenciesAll.add(unit);
+
+    if (isCurrentMonth) {
+      hasCurrentMetric = true;
+      currentMtdScaled += scaled;
+
+      const dayEntry = currentDailyMap.get(startDate) ?? {
+        amountScaled: 0n,
+        currencies: new Set<string>(),
+        estimated: false,
+      };
+      dayEntry.amountScaled += scaled;
+      dayEntry.currencies.add(unit);
+      dayEntry.estimated = dayEntry.estimated || periodEstimated;
+      currentDailyMap.set(startDate, dayEntry);
+
+      if (serviceName !== undefined) {
+        const svcEntry = currentServiceMap.get(serviceName) ?? {
+          amountScaled: 0n,
+          currencies: new Set<string>(),
+          estimated: false,
+        };
+        svcEntry.amountScaled += scaled;
+        svcEntry.currencies.add(unit);
+        svcEntry.estimated = svcEntry.estimated || periodEstimated;
+        currentServiceMap.set(serviceName, svcEntry);
+      }
+    } else if (isPrevMonth) {
+      hasPrevMonthMetric = true;
+      prevMonthScaled += scaled;
+      if (isPrevComparable) {
+        hasPrevComparableMetric = true;
+        prevComparableScaled += scaled;
+      }
+    }
+  };
 
   for (const period of resultsByTime) {
     const startDate = period.TimePeriod?.Start?.slice(0, 10);
@@ -198,67 +258,36 @@ export function aggregateCostExplorerResults(params: {
         if (!metricVal?.Amount) {
           continue;
         }
-        hasAnyMetricEntry = true;
         const unit = (metricVal.Unit ?? "USD").trim() || "USD";
         const scaled = parseDecimalToScaledBigInt(metricVal.Amount);
-        currenciesAll.add(unit);
-
-        if (isCurrentMonth) {
-          currentMtdScaled += scaled;
-
-          const dayEntry = currentDailyMap.get(startDate) ?? {
-            amountScaled: 0n,
-            currencies: new Set<string>(),
-            estimated: false,
-          };
-          dayEntry.amountScaled += scaled;
-          dayEntry.currencies.add(unit);
-          dayEntry.estimated = dayEntry.estimated || periodEstimated;
-          currentDailyMap.set(startDate, dayEntry);
-
-          const svcEntry = currentServiceMap.get(serviceName) ?? {
-            amountScaled: 0n,
-            currencies: new Set<string>(),
-            estimated: false,
-          };
-          svcEntry.amountScaled += scaled;
-          svcEntry.currencies.add(unit);
-          svcEntry.estimated = svcEntry.estimated || periodEstimated;
-          currentServiceMap.set(serviceName, svcEntry);
-        } else if (isPrevMonth) {
-          prevMonthScaled += scaled;
-          if (isPrevComparable) {
-            prevComparableScaled += scaled;
-          }
-        }
+        recordMetric({
+          startDate,
+          isCurrentMonth,
+          isPrevMonth,
+          isPrevComparable,
+          periodEstimated,
+          unit,
+          scaled,
+          serviceName,
+        });
       }
     } else if (period.Total?.[metric]?.Amount) {
-      hasAnyMetricEntry = true;
       const metricVal = period.Total[metric]!;
       const unit = (metricVal.Unit ?? "USD").trim() || "USD";
       const scaled = parseDecimalToScaledBigInt(metricVal.Amount);
-      currenciesAll.add(unit);
-
-      if (isCurrentMonth) {
-        currentMtdScaled += scaled;
-        const dayEntry = currentDailyMap.get(startDate) ?? {
-          amountScaled: 0n,
-          currencies: new Set<string>(),
-          estimated: false,
-        };
-        dayEntry.amountScaled += scaled;
-        dayEntry.currencies.add(unit);
-        dayEntry.estimated = dayEntry.estimated || periodEstimated;
-        currentDailyMap.set(startDate, dayEntry);
-      } else if (isPrevMonth) {
-        prevMonthScaled += scaled;
-        if (isPrevComparable) {
-          prevComparableScaled += scaled;
-        }
-      }
+      recordMetric({
+        startDate,
+        isCurrentMonth,
+        isPrevMonth,
+        isPrevComparable,
+        periodEstimated,
+        unit,
+        scaled,
+      });
     }
   }
 
+  const hasAnyMetricEntry = hasCurrentMetric || hasPrevMonthMetric;
   const currenciesFound = Array.from(currenciesAll).sort();
   const multiCurrencyDetected = currenciesFound.length > 1;
   const primaryCurrency =
@@ -294,27 +323,34 @@ export function aggregateCostExplorerResults(params: {
         entry.currencies.size === 1
           ? Array.from(entry.currencies)[0]!
           : (primaryCurrency ?? "MIXED"),
-      sharePercent: multiCurrencyDetected
-        ? null
-        : computeSharePercent(entry.amountScaled, currentMtdScaled),
+      sharePercent:
+        multiCurrencyDetected || !hasCurrentMetric
+          ? null
+          : computeSharePercent(entry.amountScaled, currentMtdScaled),
       estimated: entry.estimated,
     }));
 
-  const currentMonthToDateAmount = multiCurrencyDetected
-    ? null
-    : formatScaledBigIntToDecimalString(currentMtdScaled);
-  const previousMonthTotalAmount = multiCurrencyDetected
-    ? null
-    : formatScaledBigIntToDecimalString(prevMonthScaled);
-  const previousComparableAmount = multiCurrencyDetected
-    ? null
-    : formatScaledBigIntToDecimalString(prevComparableScaled);
-  const comparableDeltaAmount = multiCurrencyDetected
-    ? null
-    : formatScaledBigIntToDecimalString(currentMtdScaled - prevComparableScaled);
-  const comparableDeltaPercent = multiCurrencyDetected
-    ? null
-    : computeComparableDeltaPercent(currentMtdScaled, prevComparableScaled);
+  const currentMonthToDateAmount =
+    multiCurrencyDetected || !hasCurrentMetric
+      ? null
+      : formatScaledBigIntToDecimalString(currentMtdScaled);
+  const previousMonthTotalAmount =
+    multiCurrencyDetected || !hasPrevMonthMetric
+      ? null
+      : formatScaledBigIntToDecimalString(prevMonthScaled);
+  const previousComparableAmount =
+    multiCurrencyDetected || !hasPrevComparableMetric
+      ? null
+      : formatScaledBigIntToDecimalString(prevComparableScaled);
+
+  const canComparePeriods =
+    !multiCurrencyDetected && hasCurrentMetric && hasPrevComparableMetric;
+  const comparableDeltaAmount = canComparePeriods
+    ? formatScaledBigIntToDecimalString(currentMtdScaled - prevComparableScaled)
+    : null;
+  const comparableDeltaPercent = canComparePeriods
+    ? computeComparableDeltaPercent(currentMtdScaled, prevComparableScaled)
+    : null;
 
   const nonZeroBilledServicesCount = serviceBreakdown.filter(
     (entry) => entry.amount !== "0.00",

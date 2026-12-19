@@ -424,17 +424,31 @@ export function CostAnalyticsPage() {
                     <MetricCard
                       label="Month-to-Date Spend"
                       value={
-                        snapshot.multiCurrencyDetected
-                          ? "Mixed currencies"
-                          : formatCurrencyWithCode(
-                              snapshot.currentMonthToDateAmount,
-                              snapshot.currency,
-                            )
+                        snapshot.multiCurrencyDetected ? (
+                          "Mixed currencies"
+                        ) : snapshot.currentMonthToDateAmount === null ? (
+                          <UiTooltip
+                            content={`No AWS Cost Explorer metrics returned for the current UTC window (${snapshot.periodStart} to ${snapshot.periodEnd} exclusive).`}
+                          >
+                            <span className="cursor-help underline decoration-dotted underline-offset-4">
+                              Data unavailable
+                            </span>
+                          </UiTooltip>
+                        ) : (
+                          formatCurrencyWithCode(
+                            snapshot.currentMonthToDateAmount,
+                            snapshot.currency,
+                            "Data unavailable",
+                          )
+                        )
                       }
                       sublabel={
-                        snapshot.estimated
-                          ? "Includes AWS estimated charges"
-                          : `UnblendedCost (${snapshot.currency ?? "N/A"})`
+                        snapshot.currentMonthToDateAmount === null &&
+                        !snapshot.multiCurrencyDetected
+                          ? "No current-month Cost Explorer data"
+                          : snapshot.estimated
+                            ? "Includes AWS estimated charges"
+                            : `UnblendedCost (${snapshot.currency ?? "N/A"})`
                       }
                       icon={DollarSign}
                       tone="primary"
@@ -442,34 +456,60 @@ export function CostAnalyticsPage() {
                     <MetricCard
                       label="Previous Complete Month"
                       value={
-                        snapshot.multiCurrencyDetected
-                          ? "Mixed currencies"
-                          : formatCurrencyWithCode(
-                              snapshot.previousMonthTotalAmount,
-                              snapshot.currency,
-                            )
+                        snapshot.multiCurrencyDetected ? (
+                          "Mixed currencies"
+                        ) : snapshot.previousMonthTotalAmount === null ? (
+                          <UiTooltip
+                            content={`No AWS Cost Explorer metrics returned for ${snapshot.previousMonthStart} to ${snapshot.previousMonthEnd} (UTC exclusive end).`}
+                          >
+                            <span className="cursor-help underline decoration-dotted underline-offset-4">
+                              Data unavailable
+                            </span>
+                          </UiTooltip>
+                        ) : (
+                          formatCurrencyWithCode(
+                            snapshot.previousMonthTotalAmount,
+                            snapshot.currency,
+                            "Data unavailable",
+                          )
+                        )
                       }
                       sublabel={`${snapshot.previousMonthStart} to ${snapshot.previousMonthEnd} (UTC excl.)`}
                       icon={CheckCircle2}
                     />
                     {(() => {
+                      const missingCurrentPeriod =
+                        !snapshot.multiCurrencyDetected &&
+                        snapshot.currentMonthToDateAmount === null;
+                      const missingComparableBaseline =
+                        !snapshot.multiCurrencyDetected &&
+                        snapshot.previousComparableAmount === null;
                       const prevComparableNum =
                         snapshot.previousComparableAmount !== null
                           ? Number(snapshot.previousComparableAmount)
                           : Number.NaN;
+                      const hasBothPeriods =
+                        !missingCurrentPeriod && !missingComparableBaseline;
                       const hasMeaningfulBaseline =
                         !snapshot.multiCurrencyDetected &&
+                        hasBothPeriods &&
                         Number.isFinite(prevComparableNum) &&
                         prevComparableNum >= 0.01 &&
                         snapshot.comparableDeltaPercent !== null &&
                         Number.isFinite(snapshot.comparableDeltaPercent);
                       const isNegativeBaseline =
-                        Number.isFinite(prevComparableNum) && prevComparableNum < 0;
+                        hasBothPeriods &&
+                        Number.isFinite(prevComparableNum) &&
+                        prevComparableNum < 0;
                       const tooltipText = snapshot.multiCurrencyDetected
                         ? "Mixed billing currencies cannot be compared into a single percentage."
-                        : hasMeaningfulBaseline
-                          ? `Compares ${snapshot.periodStart} to ${snapshot.periodEnd} (UTC exclusive end) against ${snapshot.comparablePeriodStart} to ${snapshot.comparablePeriodEnd} (UTC exclusive end).`
-                          : `Displayed as N/A because the previous comparable UTC period (${snapshot.comparablePeriodStart} to ${snapshot.comparablePeriodEnd} exclusive) is $0.00, a net credit, or below $0.01 precision.`;
+                        : missingCurrentPeriod
+                          ? `Comparison is N/A because current month-to-date metrics (${snapshot.periodStart} to ${snapshot.periodEnd} exclusive) are unavailable.`
+                          : missingComparableBaseline
+                            ? `Comparison is N/A because the previous comparable UTC period (${snapshot.comparablePeriodStart} to ${snapshot.comparablePeriodEnd} exclusive) has no Cost Explorer data.`
+                            : hasMeaningfulBaseline
+                              ? `Compares ${snapshot.periodStart} to ${snapshot.periodEnd} (UTC exclusive end) against ${snapshot.comparablePeriodStart} to ${snapshot.comparablePeriodEnd} (UTC exclusive end).`
+                              : `Displayed as N/A because the previous comparable UTC period (${snapshot.comparablePeriodStart} to ${snapshot.comparablePeriodEnd} exclusive) is $0.00, a net credit, or below $0.01 precision.`;
 
                       return (
                         <MetricCard
@@ -495,11 +535,15 @@ export function CostAnalyticsPage() {
                           sublabel={
                             snapshot.multiCurrencyDetected
                               ? "Different currencies cannot be compared"
-                              : !hasMeaningfulBaseline
-                                ? isNegativeBaseline
-                                  ? `Previous comparable window was net credit (${formatCurrencyWithCode(prevComparableNum, snapshot.currency)}) · % omitted`
-                                  : `Previous comparable spend is $0.00 or below $0.01 (% omitted)`
-                                : `Delta ${formatCurrencyWithCode(snapshot.comparableDeltaAmount, snapshot.currency)} vs ${snapshot.comparablePeriodStart} to ${snapshot.comparablePeriodEnd} (UTC excl.)`
+                              : missingCurrentPeriod
+                                ? "Current month data unavailable"
+                                : missingComparableBaseline
+                                  ? `Comparable period data unavailable (${snapshot.comparablePeriodStart} to ${snapshot.comparablePeriodEnd} UTC excl.)`
+                                  : !hasMeaningfulBaseline
+                                    ? isNegativeBaseline
+                                      ? `Previous comparable window was net credit (${formatCurrencyWithCode(prevComparableNum, snapshot.currency)}) · % omitted`
+                                      : `Previous comparable spend is $0.00 or below $0.01 (% omitted)`
+                                    : `Delta ${formatCurrencyWithCode(snapshot.comparableDeltaAmount, snapshot.currency)} vs ${snapshot.comparablePeriodStart} to ${snapshot.comparablePeriodEnd} (UTC excl.)`
                           }
                           tone={
                             hasMeaningfulBaseline &&

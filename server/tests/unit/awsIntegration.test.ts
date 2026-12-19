@@ -864,8 +864,9 @@ describe("AWS Cloud Provider Adapter & Security Controls (mocked SDK)", () => {
     expect(ceResult.awsRequestsConsumed).toBe(2);
     expect(ceResult.currentMonthToDateAmount).toBe("1.00");
     expect(ceResult.previousMonthTotalAmount).toBe("5.00");
-    expect(ceResult.previousComparableAmount).toBe("0.00");
-    expect(ceResult.comparableDeltaPercent).toBeNull(); // Zero denominator never yields Infinity/0%!
+    expect(ceResult.previousComparableAmount).toBeNull(); // Only 2026-02-20 existed (after comparable window 02-01..02-11)
+    expect(ceResult.comparableDeltaAmount).toBeNull();
+    expect(ceResult.comparableDeltaPercent).toBeNull(); // Missing comparable period never yields -100% or Infinity!
     expect(ceResult.estimated).toBe(true);
     expect(ceResult.multiCurrencyDetected).toBe(false);
 
@@ -1007,6 +1008,152 @@ describe("AWS Cloud Provider Adapter & Security Controls (mocked SDK)", () => {
       amount: "-5.00",
       sharePercent: null,
     });
+  });
+
+  it("tracks current, previous month, and comparable period metric availability independently without false $0.00 or -100%", () => {
+    const windows = computeCostExplorerWindows(new Date("2026-12-19T11:00:00Z"));
+
+    // 1. Previous month ONLY (even inside comparable days) with missing current month -> NEVER $0.00 MTD or -100%!
+    const prevOnly = aggregateCostExplorerResults({
+      windows,
+      metric: "UnblendedCost",
+      region: "us-east-1",
+      cacheKey: "prev-only",
+      awsRequestsConsumed: 1,
+      resultsByTime: [
+        {
+          TimePeriod: { Start: "2026-11-10", End: "2026-11-11" },
+          Estimated: false,
+          Groups: [
+            {
+              Keys: ["Amazon EC2"],
+              Metrics: { UnblendedCost: { Amount: "18.50", Unit: "USD" } },
+            },
+          ],
+        },
+      ],
+    });
+    expect(prevOnly.emptyData).toBe(false);
+    expect(prevOnly.currentMonthToDateAmount).toBeNull();
+    expect(prevOnly.previousMonthTotalAmount).toBe("18.50");
+    expect(prevOnly.previousComparableAmount).toBe("18.50");
+    expect(prevOnly.comparableDeltaAmount).toBeNull();
+    expect(prevOnly.comparableDeltaPercent).toBeNull();
+
+    // 2. Current month ONLY with missing previous month -> previous fields remain null
+    const currOnly = aggregateCostExplorerResults({
+      windows,
+      metric: "UnblendedCost",
+      region: "us-east-1",
+      cacheKey: "curr-only",
+      awsRequestsConsumed: 1,
+      resultsByTime: [
+        {
+          TimePeriod: { Start: "2026-12-10", End: "2026-12-11" },
+          Estimated: true,
+          Groups: [
+            {
+              Keys: ["Amazon RDS"],
+              Metrics: { UnblendedCost: { Amount: "24.60", Unit: "USD" } },
+            },
+          ],
+        },
+      ],
+    });
+    expect(currOnly.emptyData).toBe(false);
+    expect(currOnly.currentMonthToDateAmount).toBe("24.60");
+    expect(currOnly.previousMonthTotalAmount).toBeNull();
+    expect(currOnly.previousComparableAmount).toBeNull();
+    expect(currOnly.comparableDeltaAmount).toBeNull();
+    expect(currOnly.comparableDeltaPercent).toBeNull();
+
+    // 3. Completely empty AWS response -> all amounts null & emptyData true
+    const emptyResp = aggregateCostExplorerResults({
+      windows,
+      metric: "UnblendedCost",
+      region: "us-east-1",
+      cacheKey: "empty-ce",
+      awsRequestsConsumed: 1,
+      resultsByTime: [],
+    });
+    expect(emptyResp.emptyData).toBe(true);
+    expect(emptyResp.currentMonthToDateAmount).toBeNull();
+    expect(emptyResp.previousMonthTotalAmount).toBeNull();
+    expect(emptyResp.previousComparableAmount).toBeNull();
+    expect(emptyResp.comparableDeltaAmount).toBeNull();
+    expect(emptyResp.comparableDeltaPercent).toBeNull();
+
+    // 4. Genuine explicit zero expenditure across both periods -> preserves "0.00" amounts while omitting %
+    const explicitZero = aggregateCostExplorerResults({
+      windows,
+      metric: "UnblendedCost",
+      region: "us-east-1",
+      cacheKey: "explicit-zero",
+      awsRequestsConsumed: 1,
+      resultsByTime: [
+        {
+          TimePeriod: { Start: "2026-11-05", End: "2026-11-06" },
+          Total: { UnblendedCost: { Amount: "0.00", Unit: "USD" } },
+        },
+        {
+          TimePeriod: { Start: "2026-12-05", End: "2026-12-06" },
+          Total: { UnblendedCost: { Amount: "0.00", Unit: "USD" } },
+        },
+      ],
+    });
+    expect(explicitZero.emptyData).toBe(false);
+    expect(explicitZero.currentMonthToDateAmount).toBe("0.00");
+    expect(explicitZero.previousMonthTotalAmount).toBe("0.00");
+    expect(explicitZero.previousComparableAmount).toBe("0.00");
+    expect(explicitZero.comparableDeltaAmount).toBe("0.00");
+    expect(explicitZero.comparableDeltaPercent).toBeNull();
+
+    // 5. Missing comparable period (prev month data only after day 19) -> prevMonth present, comparable null
+    const missingComparable = aggregateCostExplorerResults({
+      windows,
+      metric: "UnblendedCost",
+      region: "us-east-1",
+      cacheKey: "missing-comp",
+      awsRequestsConsumed: 1,
+      resultsByTime: [
+        {
+          TimePeriod: { Start: "2026-11-25", End: "2026-11-26" },
+          Total: { UnblendedCost: { Amount: "14.00", Unit: "USD" } },
+        },
+        {
+          TimePeriod: { Start: "2026-12-10", End: "2026-12-11" },
+          Total: { UnblendedCost: { Amount: "7.00", Unit: "USD" } },
+        },
+      ],
+    });
+    expect(missingComparable.currentMonthToDateAmount).toBe("7.00");
+    expect(missingComparable.previousMonthTotalAmount).toBe("14.00");
+    expect(missingComparable.previousComparableAmount).toBeNull();
+    expect(missingComparable.comparableDeltaAmount).toBeNull();
+    expect(missingComparable.comparableDeltaPercent).toBeNull();
+
+    // 6. Existing valid comparisons work cleanly
+    const validComparison = aggregateCostExplorerResults({
+      windows,
+      metric: "UnblendedCost",
+      region: "us-east-1",
+      cacheKey: "valid-comp",
+      awsRequestsConsumed: 1,
+      resultsByTime: [
+        {
+          TimePeriod: { Start: "2026-11-10", End: "2026-11-11" },
+          Total: { UnblendedCost: { Amount: "10.00", Unit: "USD" } },
+        },
+        {
+          TimePeriod: { Start: "2026-12-10", End: "2026-12-11" },
+          Total: { UnblendedCost: { Amount: "15.00", Unit: "USD" } },
+        },
+      ],
+    });
+    expect(validComparison.currentMonthToDateAmount).toBe("15.00");
+    expect(validComparison.previousComparableAmount).toBe("10.00");
+    expect(validComparison.comparableDeltaAmount).toBe("5.00");
+    expect(validComparison.comparableDeltaPercent).toBe(50);
   });
 
   it("handles CloudWatch EC2/RDS/S3 metric retrieval, unit conversions, missing vs zero distinction, and sustained health thresholds", async () => {

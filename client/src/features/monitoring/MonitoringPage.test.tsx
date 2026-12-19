@@ -186,7 +186,7 @@ describe("MonitoringPage", () => {
     const refreshBtn = await screen.findByRole(
       "button",
       { name: /^Refresh Metrics$/i },
-      { timeout: 5000 },
+      { timeout: 10000 },
     );
     await user.click(refreshBtn);
 

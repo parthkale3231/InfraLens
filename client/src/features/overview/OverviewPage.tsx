@@ -494,6 +494,7 @@ export function OverviewPage() {
                           : formatCurrencyWithCode(
                               cachedAwsCost.currentMonthToDateAmount,
                               cachedAwsCost.currency,
+                              "Data unavailable",
                             )}
                       </span>
                       <Badge variant={cachedAwsCost.stale ? "warning" : "primary"}>
